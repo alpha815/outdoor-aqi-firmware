@@ -7,4 +7,7 @@
 .vscode/extensions.json
 .vscode/launch.json
 .vscode/ipch
+docs/mockup
+docs/SPEC.md
 compile_commands.json
+include/Secrets.h

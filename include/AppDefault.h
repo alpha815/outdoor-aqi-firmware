@@ -1,0 +1,116 @@
+#pragma once
+// Application configuration: settings struct, default values and fixed tuning constants.
+
+#include <stdint.h>
+
+// Wi-Fi / InfluxDB credentials: include/Secrets.h (git-ignored, see Secrets.example.h).
+#if __has_include("Secrets.h")
+#include "Secrets.h"
+#else
+#define SECRET_WIFI_SSID ""
+#define SECRET_WIFI_PASS ""
+#define SECRET_INFLUX_URL ""
+#define SECRET_INFLUX_ORG ""
+#define SECRET_INFLUX_BUCKET ""
+#define SECRET_INFLUX_TOKEN ""
+#endif
+
+// ---------------- Defaults: measurement cycle ----------------
+#define APP_DEF_INTERVAL_S 60   // one point per interval
+#define APP_DEF_WARMUP_S 10     // PMS fan spin-up before data is trusted (datasheet >= 30 s)
+#define APP_DEF_FRAMES 5        // PMS frames averaged per point (after dropping the first)
+#define APP_DEF_SAMPLE_MAX_S 15 // give up sampling after this long (frames every ~0.2-2.3 s)
+#define APP_DEF_PM_EVERY_N 1    // PM on every Nth scheduled cycle (RHT every cycle)
+#define APP_DEF_MIN_SLEEP_S 15  // keep PMS running if it would sleep less than this
+
+// ---------------- Defaults: humidity ----------------
+#define APP_DEF_RH_FLAG 80.0f               // points at or above this get rh_hi
+#define APP_DEF_RH_SKIP_ON 95.0f            // skip PM at RH >= this (fog / near saturation)
+#define APP_DEF_RH_SKIP_OFF 92.0f           // resume PM at RH <= this
+#define APP_DEF_HEATER_RH 80.0f             // SHT4x anti-creep heater: RH threshold
+#define APP_DEF_HEATER_HIGH_FOR_S (30 * 60) // RH high this long before the first pulse
+#define APP_DEF_HEATER_REPEAT_S (30 * 60)   // min time between pulses
+#define APP_DEF_HEATER_SETTLE_S 20          // after a pulse, reuse last ambient reading for this long
+
+// ---------------- Limits (out-of-range settings are clamped) ----------------
+#define APP_MIN_INTERVAL_S 10
+#define APP_MIN_FRAMES 1
+#define APP_MAX_FRAMES 30
+#define APP_MIN_SAMPLE_MAX_S 3
+
+// ---------------- Fixed tuning ----------------
+#define APP_LEAD_MARGIN_MS 1000       // cycle starts warmup + sample_max + this before its slot
+#define APP_FIRST_CYCLE_DELAY_MS 2000 // extra delay before the first scheduled cycle after boot
+#define APP_VBAT_SAMPLES 16           // ADC samples averaged per battery reading
+#define APP_SERIAL_BAUD 115200
+#define APP_LOOP_DELAY_MS 5 // loop() yield; all app timing is millis()-based
+
+// ---------------- Network / time ----------------
+#define APP_DEF_NTP_SERVER "pool.ntp.org"
+#define APP_NTP_FALLBACK "time.cloudflare.com"
+#define APP_DEF_LOC "unset"              // InfluxDB `loc` tag
+#define APP_HOSTNAME_PREFIX "aqi-"       // + last 6 hex digits of the MAC
+#define APP_AP_PASS "aqi-setup"          // setup hotspot password (>= 8 chars)
+#define APP_AP_FALLBACK_S 120            // start the setup hotspot after Wi-Fi is down this long
+#define APP_WIFI_RETRY_S 30              // explicit reconnect attempt interval while down
+#define APP_CLOCK_VALID_EPOCH 1704067200 // 2024-01-01: anything earlier means "not set"
+
+// ---------------- Uplink / InfluxDB ----------------
+#define APP_FW_VERSION "0.1.0"
+#define APP_INFLUX_TIMEOUT_MS 4000
+#define APP_HEALTH_EVERY_N 5          // health point every N air points
+#define APP_UNSYNCED_MAX 120          // points held in RAM until the clock is set (oldest dropped)
+#define APP_UPLINK_QUEUE_LEN 16
+#define APP_UPLINK_TASK_STACK 8192
+#define APP_UPLINK_TASK_PRIO 1
+#define APP_UPLINK_TASK_CORE 0
+#define APP_UPLINK_BATCH_RECORDS 100  // cache drain: records per POST
+#define APP_UPLINK_BATCH_BYTES 8192   // cache drain: max POST body
+#define APP_UPLINK_BACKOFF_MIN_S 5    // retry backoff after a failed write, doubles per failure
+#define APP_UPLINK_BACKOFF_MAX_S 300
+#define APP_UPLINK_CFG_RETRY_S 60     // retry interval after 401/403/404 (token/org/bucket wrong)
+
+// ---------------- Offline cache ----------------
+#define APP_FS_BASE "/littlefs"
+#define APP_CACHE_DIR "/littlefs/cache"
+#define APP_CACHE_KB 1024    // total cache size on flash
+#define APP_CACHE_SEG_KB 32  // segment file size
+
+// ---------------- Settings ----------------
+#define APP_NVS_NAMESPACE "aqi"
+#define APP_CFG_VERSION 1 // bump when app_cfg_t or net_cfg_t layout changes (stored copies reset)
+
+typedef struct
+{
+  // cycle
+  uint32_t interval_s;
+  uint32_t warmup_s;
+  uint8_t frames;
+  uint32_t sample_max_s;
+  uint8_t pm_every_n;
+  uint32_t min_sleep_s;
+  // humidity
+  float rh_flag;
+  float rh_skip_on;
+  float rh_skip_off;
+  float heater_rh;
+  uint32_t heater_high_for_s;
+  uint32_t heater_repeat_s;
+  uint32_t heater_settle_s;
+} app_cfg_t;
+
+typedef struct
+{
+  char wifi_ssid[33];
+  char wifi_pass[65];
+  char ifx_url[96]; // http://host:port
+  char ifx_org[48];
+  char ifx_bucket[48];
+  char ifx_token[128];
+  char ntp_server[64];
+  char loc[32];
+} net_cfg_t;
+
+// Defaults: APP_DEF_* and Secrets.h. Defined in AppConfig.cpp.
+extern const app_cfg_t APP_CFG_DEFAULT;
+extern const net_cfg_t NET_CFG_DEFAULT;
