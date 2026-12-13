@@ -20,6 +20,26 @@
 static SemaphoreHandle_t s_lock;
 static OtaGuard s_ota;
 static uint32_t s_sync_seen;
+static bool s_factory_req;
+static uint32_t s_factory_ms; // 0: not started
+
+static void factory_reset_run(void)
+{
+  const uint32_t now = millis();
+  if (!s_factory_ms)
+  {
+    s_factory_ms = now ? now : 1;
+    LOGW("app", "factory reset: deleting stored settings (cached points are kept)");
+    if (config_erase() != CFG_OK)
+      LOGE("app", "factory reset: settings could not be deleted");
+    return;
+  }
+  if (now - s_factory_ms < APP_REBOOT_DELAY_MS)
+    return; // let the HTTP answer go out
+  LOGW("app", "factory reset done, restarting");
+  Serial.flush();
+  ESP.restart();
+}
 
 static void update_check(void)
 {
@@ -88,6 +108,8 @@ void app_run(void)
   uplink_run();
   console_run();
   update_check();
+  if (s_factory_req)
+    factory_reset_run();
 
   status_led_set(cycle_active());
   app_unlock();
@@ -119,6 +141,11 @@ void app_request_measure(void)
 void app_request_heater(void)
 {
   cycle_request_heater();
+}
+
+void app_request_factory_reset(void)
+{
+  s_factory_req = true;
 }
 
 void app_print_status(void)

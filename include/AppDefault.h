@@ -53,7 +53,12 @@
 #define APP_AP_PASS "aqi-setup"          // setup hotspot password (>= 8 chars)
 #define APP_AP_FALLBACK_S 120            // start the setup hotspot after Wi-Fi is down this long
 #define APP_WIFI_RETRY_S 30              // explicit reconnect attempt interval while down
+#define APP_AP_CLOSE_DELAY_S 60          // hotspot stays this long after the station connects
+#define APP_WIFI_JOIN_TIMEOUT_S 25       // web "join network": give up after this long
+#define APP_WIFI_SCAN_MAX 20             // networks kept from a scan (strongest per name)
 #define APP_CLOCK_VALID_EPOCH 1704067200 // 2024-01-01: anything earlier means "not set"
+#define APP_NTP_SYNC_S 3600              // NTP re-sync interval (runs on its own, no browser needed)
+#define APP_CLOCK_DRIFT_MAX_S 30         // browser time is taken only when the clock is off by more
 
 // ---------------- Uplink / InfluxDB ----------------
 #define APP_FW_VERSION "0.1.0"

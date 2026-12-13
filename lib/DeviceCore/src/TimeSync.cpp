@@ -7,18 +7,42 @@
 
 static volatile uint32_t s_syncCount;
 static volatile uint32_t s_lastSync;
+static volatile TimeSync::Source s_source = TimeSync::Source::None;
 
 static void onSync(struct timeval *tv)
 {
   s_syncCount = s_syncCount + 1;
   s_lastSync = (uint32_t)tv->tv_sec;
+  s_source = TimeSync::Source::Ntp;
 }
 
-void TimeSync::begin(const char *server1, const char *server2, uint32_t validAfterEpoch)
+void TimeSync::begin(const char *server1, const char *server2, uint32_t validAfterEpoch, uint32_t syncIntervalMs)
 {
   _validAfter = validAfterEpoch;
   sntp_set_time_sync_notification_cb(onSync);
+  esp_sntp_set_sync_interval(syncIntervalMs); // keeps polling on its own; failed polls are retried
   configTime(0, 0, server1, server2);
+}
+
+bool TimeSync::set(uint64_t epochMs)
+{
+  if (epochMs / 1000 < _validAfter)
+    return false;
+  struct timeval tv = {
+      .tv_sec = (time_t)(epochMs / 1000),
+      .tv_usec = (suseconds_t)((epochMs % 1000) * 1000),
+  };
+  if (settimeofday(&tv, nullptr) != 0)
+    return false;
+  s_lastSync = (uint32_t)tv.tv_sec;
+  s_source = Source::Manual;
+  s_syncCount = s_syncCount + 1;
+  return true;
+}
+
+TimeSync::Source TimeSync::source() const
+{
+  return s_source;
 }
 
 bool TimeSync::valid() const

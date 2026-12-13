@@ -25,5 +25,8 @@ void app_unlock(void);
 
 void app_request_measure(void); // run a cycle now (queued if one is running)
 void app_request_heater(void);  // one heater pulse now (duty guard may refuse)
+// Factory reset: deletes the stored settings, then restarts on the firmware defaults. The
+// offline cache is kept (it is data, not configuration). Carried out by app_run().
+void app_request_factory_reset(void);
 const char *app_update_state(void); // firmware update check: none / pending / confirmed
 void app_print_status(void);

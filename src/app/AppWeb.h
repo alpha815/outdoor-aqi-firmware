@@ -12,6 +12,17 @@
 //   POST /api/heater          SHT4x heater pulse
 //   POST /api/cache/flush     send cached records now
 //   POST /api/cache/clear     delete cached records
+//   GET  /api/wifi            station, setup hotspot, last scan results, join attempt
+//   POST /api/wifi/scan       start a network scan (results in GET /api/wifi)
+//   POST /api/wifi/join       ssid, pass: try that network now; saved if it works, else the
+//                             device goes back to the current one
+//   POST /api/wifi/ap         on=1: keep the setup hotspot on; on=0: automatic
+//   POST /api/time            ms=<epoch ms>: set the clock from the browser; with auto=1 only when
+//                             it is not set or off by more than APP_CLOCK_DRIFT_MAX_S. NTP
+//                             replaces it at its next sync.
+//   POST /api/factory-reset   delete the stored settings, restart on firmware defaults (the
+//                             offline cache is kept)
+// GET / serves the web UI page (AppWebPage.cpp, built from web/).
 // Events on /api/events: "status" (same as /api/status, every APP_WEB_STATUS_MS while
 // someone listens), "point" (each new point), "log" (each log line).
 

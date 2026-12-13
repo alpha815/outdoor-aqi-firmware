@@ -1,7 +1,8 @@
 #pragma once
 // Settings: loaded from NVS at boot (defaults when absent or from an older layout).
 // config_app()/config_net() return the settings this boot runs on; they never change while
-// running. set/defaults/save work on a separate edited copy, which takes effect after a reboot.
+// running, except the Wi-Fi credentials (config_store_wifi(), after a successful live join).
+// set/defaults/save work on a separate edited copy, which takes effect after a reboot.
 // Not thread-safe: call from the app loop (web handlers hold the app lock).
 
 #include <stdbool.h>
@@ -47,6 +48,12 @@ bool config_pending(void);                                // edited copy differs
 void config_snapshot(void); // remember the edited copy (one level)...
 void config_restore(void);  // ...and go back to it, e.g. when one of several changes is invalid
 void config_print(void);                                  // edited copy; secrets are not printed
+
+// Wi-Fi credentials the network layer has just joined with: running and edited copies, saved.
+// (Also saves any other unsaved edits.)
+cfg_err_t config_store_wifi(const char *ssid, const char *pass);
+// Factory reset: deletes the stored settings (the next boot runs on the firmware defaults).
+cfg_err_t config_erase(void);
 
 // Key list of the edited copy, in a fixed order. value gets the text form ("" for secrets).
 size_t config_key_count(void);

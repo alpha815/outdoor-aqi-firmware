@@ -10,6 +10,7 @@
 #include "AppSensors.h"
 #include "AppUplink.h"
 #include "AppWeb.h"
+#include "AppWebPage.h"
 #include "JsonWriter.h"
 #include "WebPortal.h"
 
@@ -101,10 +102,19 @@ static bool build_status(JsonWriter *j)
       .integer("connects", n.connects)
       .integer("down_s", n.down_ms / 1000)
       .boolean("ap", n.ap)
+      .boolean("ap_forced", n.ap_forced)
       .str("ap_ip", n.ap_ip)
       .endObject();
 
-  j->beginObject("time").boolean("valid", n.time_valid).integer("epoch", n.epoch).integer("syncs", n.syncs).endObject();
+  j->beginObject("time")
+      .boolean("valid", n.time_valid)
+      .integer("epoch", n.epoch)
+      .integer("syncs", n.syncs)
+      .str("source", n.time_source)
+      .integer("last_sync", n.last_sync)
+      .integer("drift_max_s", APP_CLOCK_DRIFT_MAX_S)
+      .integer("ntp_every_s", APP_NTP_SYNC_S)
+      .endObject();
 
   j->beginObject("bat").num("v", v, 2);
   if (isnan(v))
@@ -214,6 +224,61 @@ static bool build_config(JsonWriter *j)
     j->endObject();
   }
   j->endArray().endObject();
+  return j->ok();
+}
+
+static const char *const SCAN_STATE[] = {"idle", "running", "done", "failed"};
+static const char *const JOIN_STATE[] = {"idle", "trying", "ok", "failed"};
+
+static bool build_wifi(JsonWriter *j)
+{
+  net_status_t n;
+  net_status(&n);
+  net_join_t jn;
+  net_join_status(&jn);
+  uint32_t scan_age = 0;
+  const net_scan_state_t scan = net_scan_state(&scan_age);
+
+  j->beginObject();
+  j->beginObject("sta")
+      .str("ssid", n.ssid)
+      .boolean("up", n.up)
+      .str("ip", n.ip)
+      .integer("rssi", n.rssi)
+      .integer("ch", n.channel)
+      .integer("down_s", n.down_ms / 1000)
+      .endObject();
+  j->beginObject("ap")
+      .boolean("on", n.ap)
+      .boolean("forced", n.ap_forced)
+      .str("ssid", net_hostname())
+      .str("ip", n.ap_ip)
+      .integer("clients", n.ap_clients)
+      .integer("close_in_s", (n.ap_close_ms + 999) / 1000)
+      .integer("fallback_s", APP_AP_FALLBACK_S)
+      .integer("close_delay_s", APP_AP_CLOSE_DELAY_S)
+      .endObject();
+  j->beginObject("join")
+      .str("state", JOIN_STATE[jn.state])
+      .str("ssid", jn.ssid)
+      .str("error", jn.error)
+      .integer("reason", jn.reason)
+      .integer("elapsed_s", jn.elapsed_ms / 1000)
+      .integer("timeout_s", APP_WIFI_JOIN_TIMEOUT_S)
+      .endObject();
+  j->beginObject("scan").str("state", SCAN_STATE[scan]).integer("age_s", scan_age / 1000).beginArray("nets");
+  for (size_t i = 0; i < net_scan_count(); i++)
+  {
+    const net_ap_t *a = net_scan_get(i);
+    j->beginObject()
+        .str("ssid", a->ssid)
+        .integer("rssi", a->rssi)
+        .integer("ch", a->channel)
+        .str("auth", net_auth_name(a->auth))
+        .boolean("ok", net_auth_supported(a->auth))
+        .endObject();
+  }
+  j->endArray().endObject().endObject();
   return j->ok();
 }
 
@@ -381,6 +446,108 @@ static void route_cache_clear(AsyncWebServerRequest *r)
   app_unlock();
 }
 
+static void route_wifi_get(AsyncWebServerRequest *r)
+{
+  if (!lock_or_busy(r))
+    return;
+  JsonWriter j(s_json, sizeof(s_json));
+  send_built(r, build_wifi(&j));
+  app_unlock();
+}
+
+static void route_wifi_scan(AsyncWebServerRequest *r)
+{
+  if (!lock_or_busy(r))
+    return;
+  if (net_scan_request() == NET_OK)
+    WebPortal::sendOk(r);
+  else
+    WebPortal::sendError(r, 409, "a scan or connection attempt is already running");
+  app_unlock();
+}
+
+static void route_wifi_join(AsyncWebServerRequest *r)
+{
+  const AsyncWebParameter *ssid = r->getParam("ssid", true);
+  const AsyncWebParameter *pass = r->getParam("pass", true);
+  if (!ssid)
+  {
+    WebPortal::sendError(r, 400, "ssid missing");
+    return;
+  }
+  if (!lock_or_busy(r))
+    return;
+  switch (net_join_request(ssid->value().c_str(), pass ? pass->value().c_str() : ""))
+  {
+  case NET_OK:
+    LOGI("web", "join \"%s\" requested", ssid->value().c_str());
+    WebPortal::sendOk(r);
+    break;
+  case NET_ERR_BUSY:
+    WebPortal::sendError(r, 409, "a scan or connection attempt is already running");
+    break;
+  default:
+    WebPortal::sendError(r, 400, "network name must be 1 to 32 characters, password empty or 8 to 64");
+    break;
+  }
+  app_unlock();
+}
+
+static void route_wifi_ap(AsyncWebServerRequest *r)
+{
+  const AsyncWebParameter *on = r->getParam("on", true);
+  if (!on || (on->value() != "0" && on->value() != "1"))
+  {
+    WebPortal::sendError(r, 400, "on must be 0 or 1");
+    return;
+  }
+  if (!lock_or_busy(r))
+    return;
+  net_ap_request(on->value() == "1");
+  WebPortal::sendOk(r);
+  app_unlock();
+}
+
+static void route_time(AsyncWebServerRequest *r)
+{
+  const AsyncWebParameter *ms = r->getParam("ms", true);
+  char *end = nullptr;
+  const uint64_t v = ms ? strtoull(ms->value().c_str(), &end, 10) : 0;
+  if (!ms || end == ms->value().c_str() || *end)
+  {
+    WebPortal::sendError(r, 400, "ms (epoch milliseconds) missing or invalid");
+    return;
+  }
+  if (!lock_or_busy(r))
+    return;
+  const AsyncWebParameter *mode = r->getParam("auto", true);
+  const bool force = !(mode && mode->value() == "1");
+  int32_t off = 0;
+  bool applied = false;
+  if (net_time_set(v, force, &off, &applied) == NET_OK)
+  {
+    char body[64];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"applied\":%s,\"offset_ms\":%ld}", applied ? "true" : "false",
+             (long)off);
+    WebPortal::sendJson(r, 200, body);
+  }
+  else
+  {
+    WebPortal::sendError(r, 400, "time out of range");
+  }
+  app_unlock();
+}
+
+static void route_factory_reset(AsyncWebServerRequest *r)
+{
+  if (!lock_or_busy(r))
+    return;
+  LOGW("web", "factory reset requested");
+  app_request_factory_reset();
+  WebPortal::sendOk(r);
+  app_unlock();
+}
+
 // ---------------- public ----------------
 
 web_err_t web_init(void)
@@ -399,6 +566,11 @@ web_err_t web_init(void)
     return WEB_ERR_START;
   }
 
+  static const WebPortal::Asset assets[] = {
+      {"/index.html", "text/html", web_page_gz, web_page_gz_len, true},
+  };
+  s_web.setAssets(assets, sizeof(assets) / sizeof(assets[0]));
+
   AsyncWebServer &srv = s_web.server();
   // More specific paths first: "/api/config" also matches "/api/config/...".
   srv.on("/api/status", HTTP_GET, route_status);
@@ -409,6 +581,12 @@ web_err_t web_init(void)
   srv.on("/api/heater", HTTP_POST, route_heater);
   srv.on("/api/cache/flush", HTTP_POST, route_cache_flush);
   srv.on("/api/cache/clear", HTTP_POST, route_cache_clear);
+  srv.on("/api/wifi/scan", HTTP_POST, route_wifi_scan);
+  srv.on("/api/wifi/join", HTTP_POST, route_wifi_join);
+  srv.on("/api/wifi/ap", HTTP_POST, route_wifi_ap);
+  srv.on("/api/wifi", HTTP_GET, route_wifi_get);
+  srv.on("/api/factory-reset", HTTP_POST, route_factory_reset);
+  srv.on("/api/time", HTTP_POST, route_time);
 
   LOGI("web", "listening on port %u, http://%s.local/", APP_WEB_PORT, net_hostname());
   return WEB_OK;

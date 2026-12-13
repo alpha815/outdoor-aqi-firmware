@@ -275,6 +275,31 @@ cfg_err_t config_save(void)
   return ok ? CFG_OK : CFG_ERR_NVS;
 }
 
+cfg_err_t config_store_wifi(const char *ssid, const char *pass)
+{
+  if (strlen(ssid) >= sizeof(s_net.wifi_ssid) || strlen(pass) >= sizeof(s_net.wifi_pass))
+    return CFG_ERR_VALUE;
+  strncpy(s_net.wifi_ssid, ssid, sizeof(s_net.wifi_ssid));
+  strncpy(s_net.wifi_pass, pass, sizeof(s_net.wifi_pass));
+  strncpy(s_net_edit.wifi_ssid, ssid, sizeof(s_net_edit.wifi_ssid));
+  strncpy(s_net_edit.wifi_pass, pass, sizeof(s_net_edit.wifi_pass));
+  return config_save();
+}
+
+cfg_err_t config_erase(void)
+{
+  Preferences prefs;
+  if (!prefs.begin(APP_NVS_NAMESPACE, false))
+    return CFG_ERR_NVS;
+  // The boot counter stays: it is a diagnostic, not a setting.
+  prefs.remove("app");
+  prefs.remove("net");
+  prefs.remove("ver");
+  prefs.end();
+  config_load_defaults();
+  return CFG_OK;
+}
+
 size_t config_key_count(void)
 {
   return KEY_COUNT;

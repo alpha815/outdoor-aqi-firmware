@@ -11,3 +11,10 @@ docs/mockup
 docs/SPEC.md
 compile_commands.json
 include/Secrets.h
+
+# web UI
+web/node_modules
+web/dist
+
+# local docs
+docs/PLATFORM.md

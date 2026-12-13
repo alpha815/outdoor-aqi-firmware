@@ -19,6 +19,7 @@ static const char *const HELP[] = {
     "flush          send cached records now",
     "clear          delete cached records",
     "reboot         restart",
+    "factory        factory reset: delete stored settings, restart (cache kept)",
     "help           this list",
 };
 
@@ -90,6 +91,11 @@ static void execute(char *line)
   {
     uplink_cache_clear();
     Serial.println("> cache clear requested");
+  }
+  else if (!strcmp(line, "factory"))
+  {
+    Serial.println("> factory reset");
+    app_request_factory_reset();
   }
   else if (!strcmp(line, "reboot"))
   {
