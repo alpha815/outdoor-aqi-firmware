@@ -199,7 +199,10 @@ static bool build_config(JsonWriter *j)
   char value[160];
   cfg_key_info_t k;
 
-  j->beginObject().boolean("pending", config_pending()).beginArray("keys");
+  j->beginObject()
+      .boolean("pending", config_pending())
+      .integer("pm_min_sleep_s", APP_PM_MIN_SLEEP_S)
+      .beginArray("keys");
   for (size_t i = 0; i < config_key_count(); i++)
   {
     if (!config_key(i, &k, value, sizeof(value)))
@@ -215,13 +218,13 @@ static bool build_config(JsonWriter *j)
         j->str("value", value);
       break;
     case CFG_TYPE_INT:
-      j->str("type", "int").raw("value", value);
+      j->str("type", "int").raw("value", value).num("min", k.min, 0).num("max", k.max, 0);
       break;
     case CFG_TYPE_FLOAT:
-      j->str("type", "float").raw("value", value);
+      j->str("type", "float").raw("value", value).num("min", k.min, 1).num("max", k.max, 1);
       break;
     }
-    j->endObject();
+    j->boolean("live", k.live).endObject();
   }
   j->endArray().endObject();
   return j->ok();
@@ -318,7 +321,7 @@ static void route_config_get(AsyncWebServerRequest *r)
   app_unlock();
 }
 
-// All given keys are applied and saved, or none of them.
+// All given keys are checked, then saved and (measurement settings) applied, or none of them.
 static void route_config_post(AsyncWebServerRequest *r)
 {
   if (!lock_or_busy(r))
@@ -327,6 +330,8 @@ static void route_config_post(AsyncWebServerRequest *r)
   JsonWriter j(s_json, sizeof(s_json));
   uint16_t applied = 0;
   bool failed = false;
+  char msg[96];
+  cfg_key_info_t k;
 
   config_snapshot();
   j.beginObject().beginObject("errors");
@@ -341,9 +346,11 @@ static void route_config_post(AsyncWebServerRequest *r)
     case CFG_OK:
       applied++;
       break;
-    case CFG_ERR_CORRECTED:
-      applied++;
-      j.str(key, "out of range, clamped");
+    case CFG_ERR_RANGE:
+      failed = true;
+      config_key(config_key_index(key), &k, msg, sizeof(msg));
+      snprintf(msg, sizeof(msg), "must be %g to %g", k.min, k.max);
+      j.str(key, msg);
       break;
     case CFG_ERR_KEY:
       failed = true;
@@ -354,6 +361,13 @@ static void route_config_post(AsyncWebServerRequest *r)
       j.str(key, "invalid value");
       break;
     }
+  }
+  // Rules between settings, once every value is in.
+  const char *bad_key;
+  if (!failed && applied && config_check(&bad_key, msg, sizeof(msg)) != CFG_OK)
+  {
+    failed = true;
+    j.str(bad_key, msg);
   }
   j.endObject();
 
@@ -375,12 +389,13 @@ static void route_config_post(AsyncWebServerRequest *r)
   }
 
   if (saved)
-    LOGI("web", "%u setting(s) saved, applied after reboot", applied);
+    LOGI("web", "%u setting(s) saved%s", applied,
+         config_pending() ? "; network settings apply after reboot" : ", applied");
   else if (failed)
     LOGW("web", "settings rejected, nothing changed");
 
   j.boolean("ok", saved).integer("applied", failed ? 0 : applied).boolean("saved", saved);
-  j.boolean("pending", config_pending());
+  j.boolean("pending", config_pending()).boolean("restart", config_pending());
   if (applied == 0 && !failed)
     j.str("error", "no settings in request (form-encoded key=value expected)");
   j.endObject();
@@ -398,7 +413,8 @@ static void route_config_defaults(AsyncWebServerRequest *r)
     return;
   config_load_defaults();
   bool saved = config_save() == CFG_OK;
-  LOGI("web", "settings reset to defaults%s", saved ? ", applied after reboot" : ", save FAILED");
+  LOGI("web", "settings reset to defaults%s",
+       !saved ? ", save FAILED" : config_pending() ? "; network settings apply after reboot" : ", applied");
   if (saved)
     WebPortal::sendOk(r);
   else

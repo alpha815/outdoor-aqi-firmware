@@ -16,6 +16,8 @@
 #include "AppAqiPoint.h"
 
 void cycle_init(const app_cfg_t *cfg); // cfg must already be validated
+// New (validated) settings: taken over once the running cycle or heater pulse has finished.
+void cycle_apply_config(const app_cfg_t *cfg);
 void cycle_run(void);
 
 bool cycle_take_point(aqi_point_t *out); // true once per finished cycle

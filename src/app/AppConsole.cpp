@@ -14,7 +14,7 @@ static const char *const HELP[] = {
     "s              status",
     "cfg            show settings",
     "set KEY VALUE  change a setting (VALUE may contain spaces; empty = clear)",
-    "save           store settings in flash (applied after reboot)",
+    "save           check + store settings (measurement: applied now, network: after reboot)",
     "defaults       reset settings to defaults (then save)",
     "flush          send cached records now",
     "clear          delete cached records",
@@ -32,13 +32,16 @@ static void cmd_set(char *args)
   else
     value = (char *)"";
 
+  cfg_key_info_t k;
+  char cur[8];
   switch (config_set(key, value))
   {
   case CFG_OK:
-    Serial.printf("> %s set (save + reboot to apply)\n", key);
+    Serial.printf("> %s set (save to apply)\n", key);
     break;
-  case CFG_ERR_CORRECTED:
-    Serial.printf("> %s out of range, clamped (see cfg)\n", key);
+  case CFG_ERR_RANGE:
+    config_key(config_key_index(key), &k, cur, sizeof(cur));
+    Serial.printf("> %s must be %g to %g, not changed\n", key, k.min, k.max);
     break;
   case CFG_ERR_KEY:
     Serial.printf("> unknown key \"%s\" (see cfg)\n", key);
@@ -47,6 +50,24 @@ static void cmd_set(char *args)
     Serial.printf("> invalid value for %s\n", key);
     break;
   }
+}
+
+static void cmd_save(void)
+{
+  const char *key;
+  char msg[96];
+  if (config_check(&key, msg, sizeof(msg)) != CFG_OK)
+  {
+    Serial.printf("> not saved: %s %s\n", key, msg);
+    return;
+  }
+  if (config_save() != CFG_OK)
+  {
+    Serial.println("> save FAILED");
+    return;
+  }
+  Serial.printf("> saved, measurement settings applied%s\n",
+                config_pending() ? "; network settings apply after reboot" : "");
 }
 
 static void execute(char *line)
@@ -76,11 +97,11 @@ static void execute(char *line)
   else if (!strcmp(line, "set") && args && *args)
     cmd_set(args);
   else if (!strcmp(line, "save"))
-    Serial.println(config_save() == CFG_OK ? "> saved, reboot to apply" : "> save FAILED");
+    cmd_save();
   else if (!strcmp(line, "defaults"))
   {
     config_load_defaults();
-    Serial.println("> defaults loaded (save + reboot to apply)");
+    Serial.println("> defaults loaded (save to apply)");
   }
   else if (!strcmp(line, "flush"))
   {

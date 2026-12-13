@@ -18,21 +18,23 @@ const KEYS = [
   ['ifx_token', 'str', 127, 'token', true],
   ['ntp_server', 'str', 63, 'pool.ntp.org'],
   ['loc', 'str', 31, 'outdoor'],
-  ['interval_s', 'int', 0, 60],
-  ['warmup_s', 'int', 0, 10],
-  ['frames', 'int', 0, 5],
-  ['sample_max_s', 'int', 0, 15],
-  ['pm_every_n', 'int', 0, 1],
-  ['min_sleep_s', 'int', 0, 15],
-  ['rh_flag', 'float', 0, 80],
-  ['rh_skip_on', 'float', 0, 95],
-  ['rh_skip_off', 'float', 0, 92],
-  ['heater_rh', 'float', 0, 80],
-  ['heater_high_for_s', 'int', 0, 1800],
-  ['heater_repeat_s', 'int', 0, 1800],
-  ['heater_settle_s', 'int', 0, 20],
+  // numbers: [key, type, 0, default, false, min, max] (include/AppDefault.h limits)
+  ['interval_s', 'int', 0, 60, false, 10, 3600],
+  ['warmup_s', 'int', 0, 10, false, 0, 300],
+  ['frames', 'int', 0, 5, false, 1, 30],
+  ['sample_max_s', 'int', 0, 15, false, 3, 120],
+  ['pm_every_n', 'int', 0, 1, false, 1, 60],
+  ['rh_flag', 'float', 0, 80, false, 0, 100],
+  ['rh_skip_on', 'float', 0, 95, false, 0, 100],
+  ['rh_skip_off', 'float', 0, 92, false, 0, 100],
+  ['heater_rh', 'float', 0, 80, false, 0, 100],
+  ['heater_high_for_s', 'int', 0, 1800, false, 60, 86400],
+  ['heater_repeat_s', 'int', 0, 1800, false, 60, 86400],
+  ['heater_settle_s', 'int', 0, 20, false, 0, 300],
 ];
 const DEFAULTS = Object.fromEntries(KEYS.map(([k, , , v]) => [k, v]));
+const LIVE = KEYS.filter(([, type]) => type !== 'str').map(([k]) => k); // applied when saved
+const netOnly = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !LIVE.includes(k))));
 const APP_SLOT = 1441792;
 const NETS = [
   { ssid: 'home-iot', rssi: -52, ch: 11, auth: 'wpa2', ok: true },
@@ -214,6 +216,14 @@ export function createMock(scenario = 'ok') {
     const c = sim.cyc;
     switch (sim.phase) {
       case 'idle':
+        if (sim.newCfg) {
+          Object.assign(active, sim.newCfg);
+          sim.newCfg = null;
+          sim.next = nextSlot(now);
+          log('I', 'cycle', 'settings changed');
+          log('I', 'cycle', `interval ${active.interval_s}s, warm-up ${active.warmup_s}s, ${active.frames} frames (max ${active.sample_max_s}s), PM every ${active.pm_every_n} cycle(s)`);
+          log('I', 'cycle', `aligned to clock, next point in ${((sim.next - now) / 1000).toFixed(1)} s`);
+        }
         if (now >= sim.next - lead()) begin(false);
         else if (sim.measureReq) {
           sim.measureReq = false;
@@ -447,7 +457,7 @@ export function createMock(scenario = 'ok') {
         heap: 121000 + Math.round(Math.random() * 3000),
         heap_min: 118200,
         update,
-        cfg_pending: JSON.stringify(active) !== JSON.stringify(edited),
+        cfg_pending: netOnly(active) !== netOnly(edited),
       },
       net: {
         up: wifi.up,
@@ -515,12 +525,31 @@ export function createMock(scenario = 'ok') {
 
   function config() {
     return {
-      pending: JSON.stringify(active) !== JSON.stringify(edited),
-      keys: KEYS.map(([key, type, max, , secret]) => {
-        if (type === 'str') return secret ? { key, type, max, secret: true, set: edited[key] !== '' } : { key, type, max, value: edited[key] };
-        return { key, type, value: edited[key] };
+      pending: netOnly(active) !== netOnly(edited),
+      pm_min_sleep_s: 15,
+      keys: KEYS.map(([key, type, max, , secret, min, hi]) => {
+        if (type === 'str')
+          return secret ? { key, type, max, secret: true, set: edited[key] !== '', live: false } : { key, type, max, value: edited[key], live: false };
+        return { key, type, value: edited[key], min, max: hi, live: true };
       }),
     };
+  }
+
+  // Rules between settings, as config_check() in the firmware: [key, message] or null.
+  function checkRules(c) {
+    if (c.rh_skip_off > c.rh_skip_on) return ['rh_skip_off', `must not be above rh_skip_on (${c.rh_skip_on} %)`];
+    const lead = c.warmup_s + c.sample_max_s + 1;
+    if (lead >= c.interval_s) {
+      if (c.interval_s !== active.interval_s) return ['interval_s', `must be longer than warmup_s + sample_max_s + 1 s (${lead} s)`];
+      return [c.warmup_s !== active.warmup_s ? 'warmup_s' : 'sample_max_s', `warmup_s + sample_max_s + 1 s must be shorter than interval_s (${c.interval_s} s)`];
+    }
+    return null;
+  }
+
+  // Saved measurement settings: taken over by the cycle when it is idle.
+  function saveApp() {
+    const app = Object.fromEntries(LIVE.map((k) => [k, edited[k]]));
+    if (LIVE.some((k) => app[k] !== active[k])) sim.newCfg = app;
   }
 
   // Same rules and messages as the firmware.
@@ -536,7 +565,7 @@ export function createMock(scenario = 'ok') {
         failed = true;
         continue;
       }
-      const [, type, max] = spec;
+      const [, type, max, , , lo, hi] = spec;
       if (type === 'str') {
         if (v.length > max) {
           errors[k] = 'invalid value';
@@ -545,8 +574,13 @@ export function createMock(scenario = 'ok') {
         }
         next[k] = v;
       } else if (type === 'int') {
-        if (!/^\d+$/.test(v) || ((k === 'frames' || k === 'pm_every_n') && Number(v) > 255)) {
+        if (!/^\d+$/.test(v)) {
           errors[k] = 'invalid value';
+          failed = true;
+          continue;
+        }
+        if (Number(v) < lo || Number(v) > hi) {
+          errors[k] = `must be ${lo} to ${hi}`;
           failed = true;
           continue;
         }
@@ -558,23 +592,30 @@ export function createMock(scenario = 'ok') {
           failed = true;
           continue;
         }
+        if (f < lo || f > hi) {
+          errors[k] = `must be ${lo} to ${hi}`;
+          failed = true;
+          continue;
+        }
         next[k] = f;
       }
       applied++;
-      const before = JSON.stringify(next);
-      next.interval_s = Math.max(10, next.interval_s);
-      next.frames = Math.min(30, Math.max(1, next.frames));
-      next.pm_every_n = Math.max(1, next.pm_every_n);
-      next.sample_max_s = Math.max(3, next.sample_max_s);
-      if (next.rh_skip_off > next.rh_skip_on) next.rh_skip_off = next.rh_skip_on;
-      if (JSON.stringify(next) !== before) errors[k] = 'out of range, clamped';
+    }
+    if (!failed && applied) {
+      const bad = checkRules(next);
+      if (bad) {
+        errors[bad[0]] = bad[1];
+        failed = true;
+      }
     }
     if (!failed && applied) {
       edited = next;
-      log('I', 'web', `${applied} setting(s) saved, applied after reboot`);
+      saveApp();
+      const pend = netOnly(active) !== netOnly(edited);
+      log('I', 'web', `${applied} setting(s) saved${pend ? '; network settings apply after reboot' : ', applied'}`);
     } else if (failed) log('W', 'web', 'settings rejected, nothing changed');
     const body = { errors, ok: !failed && applied > 0, applied: failed ? 0 : applied, saved: !failed && applied > 0 };
-    body.pending = JSON.stringify(active) !== JSON.stringify(edited);
+    body.pending = body.restart = netOnly(active) !== netOnly(edited);
     if (!applied && !failed) body.error = 'no settings in request (form-encoded key=value expected)';
     return [failed || !applied ? 400 : 200, body];
   }
@@ -650,7 +691,8 @@ export function createMock(scenario = 'ok') {
       }
       case 'POST /api/config/defaults':
         edited = { ...DEFAULTS };
-        log('I', 'web', 'settings reset to defaults, applied after reboot');
+        saveApp();
+        log('I', 'web', `settings reset to defaults${netOnly(active) !== netOnly(edited) ? '; network settings apply after reboot' : ', applied'}`);
         return ok(res);
       case 'GET /api/logs': {
         const from = Number(url.searchParams.get('from') || 0);

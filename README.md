@@ -41,7 +41,8 @@ Pins are in `include/Board.h`. Put the SHT4x in a radiation shield, away from th
 - On the **Network** page, scan and pick the network. The device tries it straight away and saves
   it only if it connects; otherwise it returns to the previous one.
 - On **Settings**, set the InfluxDB URL (an IP address is more reliable than a `.local` name), org,
-  bucket and token. Settings apply after a restart.
+  bucket and token. Measurement and humidity settings are checked and applied when saved;
+  InfluxDB, NTP and location after a restart.
 - Once connected, the device is at `http://aqi-xxxxxx.local/`.
 
 ## Data

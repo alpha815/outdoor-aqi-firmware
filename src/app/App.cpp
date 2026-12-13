@@ -20,6 +20,7 @@
 static SemaphoreHandle_t s_lock;
 static OtaGuard s_ota;
 static uint32_t s_sync_seen;
+static uint32_t s_cfg_gen;
 static bool s_factory_req;
 static uint32_t s_factory_ms; // 0: not started
 
@@ -96,6 +97,14 @@ void app_run(void)
   {
     s_sync_seen = syncs;
     cycle_align_to_clock(net_epoch_ms());
+  }
+
+  // Measurement settings saved from the web page or console: the cycle takes them between cycles.
+  uint32_t gen = config_app_generation();
+  if (gen != s_cfg_gen)
+  {
+    s_cfg_gen = gen;
+    cycle_apply_config(config_app());
   }
 
   cycle_run();

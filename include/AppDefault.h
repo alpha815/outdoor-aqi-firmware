@@ -21,7 +21,9 @@
 #define APP_DEF_FRAMES 5        // PMS frames averaged per point (after dropping the first)
 #define APP_DEF_SAMPLE_MAX_S 15 // give up sampling after this long (frames every ~0.2-2.3 s)
 #define APP_DEF_PM_EVERY_N 1    // PM on every Nth scheduled cycle (RHT every cycle)
-#define APP_DEF_MIN_SLEEP_S 15  // keep PMS running if it would sleep less than this
+// The PMS is switched off after each measurement, unless the next one would switch it on again
+// within this time: such short breaks save the fan and laser almost nothing.
+#define APP_PM_MIN_SLEEP_S 15
 
 // ---------------- Defaults: humidity ----------------
 #define APP_DEF_RH_FLAG 80.0f               // points at or above this get rh_hi
@@ -32,11 +34,28 @@
 #define APP_DEF_HEATER_REPEAT_S (30 * 60)   // min time between pulses
 #define APP_DEF_HEATER_SETTLE_S 20          // after a pulse, reuse last ambient reading for this long
 
-// ---------------- Limits (out-of-range settings are clamped) ----------------
+// ---------------- Setting limits ----------------
+// A new value outside these is refused; a stored one (older firmware) is clamped at boot.
+// Also: warmup_s + sample_max_s + APP_LEAD_MARGIN_MS must be shorter than interval_s, and
+// rh_skip_off must not be above rh_skip_on.
 #define APP_MIN_INTERVAL_S 10
+#define APP_MAX_INTERVAL_S 3600
+#define APP_MIN_WARMUP_S 0
+#define APP_MAX_WARMUP_S 300
 #define APP_MIN_FRAMES 1
 #define APP_MAX_FRAMES 30
 #define APP_MIN_SAMPLE_MAX_S 3
+#define APP_MAX_SAMPLE_MAX_S 120
+#define APP_MIN_PM_EVERY_N 1
+#define APP_MAX_PM_EVERY_N 60
+#define APP_MIN_RH 0.0f   // all RH thresholds, %
+#define APP_MAX_RH 100.0f
+#define APP_MIN_HEATER_HIGH_FOR_S 60
+#define APP_MAX_HEATER_HIGH_FOR_S 86400
+#define APP_MIN_HEATER_REPEAT_S 60 // keeps the SHT4x heater duty cycle low
+#define APP_MAX_HEATER_REPEAT_S 86400
+#define APP_MIN_HEATER_SETTLE_S 0
+#define APP_MAX_HEATER_SETTLE_S 300
 
 // ---------------- Fixed tuning ----------------
 #define APP_LEAD_MARGIN_MS 1000       // cycle starts warmup + sample_max + this before its slot
@@ -95,7 +114,7 @@
 
 // ---------------- Settings ----------------
 #define APP_NVS_NAMESPACE "aqi"
-#define APP_CFG_VERSION 1 // bump when app_cfg_t or net_cfg_t layout changes (stored copies reset)
+#define APP_CFG_VERSION 2 // bump when app_cfg_t or net_cfg_t layout changes (stored copies reset)
 
 typedef struct
 {
@@ -105,7 +124,6 @@ typedef struct
   uint8_t frames;
   uint32_t sample_max_s;
   uint8_t pm_every_n;
-  uint32_t min_sleep_s;
   // humidity
   float rh_flag;
   float rh_skip_on;

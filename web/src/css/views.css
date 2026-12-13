@@ -227,6 +227,15 @@ form.cfg {
   margin: 0;
 }
 
+.cfg-calc:not(:empty) {
+  margin-top: 14px;
+}
+
+.cfg-calc .banner,
+.cfg-calc .note {
+  margin: 0;
+}
+
 .cfg-bar {
   position: sticky;
   bottom: 0;

@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <math.h>
 #include <Preferences.h>
 #include <esp_mac.h>
 
@@ -11,7 +12,6 @@ const app_cfg_t APP_CFG_DEFAULT = {
     .frames = APP_DEF_FRAMES,
     .sample_max_s = APP_DEF_SAMPLE_MAX_S,
     .pm_every_n = APP_DEF_PM_EVERY_N,
-    .min_sleep_s = APP_DEF_MIN_SLEEP_S,
     .rh_flag = APP_DEF_RH_FLAG,
     .rh_skip_on = APP_DEF_RH_SKIP_ON,
     .rh_skip_off = APP_DEF_RH_SKIP_OFF,
@@ -47,12 +47,17 @@ typedef struct
   void *ptr;
   uint16_t size;
   bool secret;
+  bool live;       // takes effect when saved (else after a restart)
+  double min, max; // numbers: accepted range
 } cfg_key_t;
 
-// Active settings: loaded at boot, never changed while running (other tasks read them).
+// Active settings. The network part is loaded at boot and stays (other tasks read it; Wi-Fi
+// credentials excepted, see config_store_wifi). The measurement part (app_cfg_t) is replaced
+// by config_save(); only the app loop and web handlers holding the app lock read it.
 static app_cfg_t s_app;
 static net_cfg_t s_net;
-// Edited settings: what set/save/defaults work on; active after the next boot.
+static uint32_t s_app_gen; // bumped whenever s_app changes
+// Edited settings: what set/save/defaults work on.
 static app_cfg_t s_app_edit;
 static net_cfg_t s_net_edit;
 // config_snapshot() copy of the edited settings
@@ -61,58 +66,108 @@ static net_cfg_t s_net_snap;
 static char s_dev_id[13];
 static uint32_t s_boots;
 
+#define NET_KEY(n, f, secret) {n, K_STR, s_net_edit.f, sizeof(s_net_edit.f), secret, false, 0, 0}
+#define APP_KEY(n, t, f, lo, hi) {n, t, &s_app_edit.f, sizeof(s_app_edit.f), false, true, (double)(lo), (double)(hi)}
+
 static const cfg_key_t KEYS[] = {
-    {"wifi_ssid", K_STR, s_net_edit.wifi_ssid, sizeof(s_net_edit.wifi_ssid), false},
-    {"wifi_pass", K_STR, s_net_edit.wifi_pass, sizeof(s_net_edit.wifi_pass), true},
-    {"ifx_url", K_STR, s_net_edit.ifx_url, sizeof(s_net_edit.ifx_url), false},
-    {"ifx_org", K_STR, s_net_edit.ifx_org, sizeof(s_net_edit.ifx_org), false},
-    {"ifx_bucket", K_STR, s_net_edit.ifx_bucket, sizeof(s_net_edit.ifx_bucket), false},
-    {"ifx_token", K_STR, s_net_edit.ifx_token, sizeof(s_net_edit.ifx_token), true},
-    {"ntp_server", K_STR, s_net_edit.ntp_server, sizeof(s_net_edit.ntp_server), false},
-    {"loc", K_STR, s_net_edit.loc, sizeof(s_net_edit.loc), false},
-    {"interval_s", K_U32, &s_app_edit.interval_s, sizeof(s_app_edit.interval_s), false},
-    {"warmup_s", K_U32, &s_app_edit.warmup_s, sizeof(s_app_edit.warmup_s), false},
-    {"frames", K_U8, &s_app_edit.frames, sizeof(s_app_edit.frames), false},
-    {"sample_max_s", K_U32, &s_app_edit.sample_max_s, sizeof(s_app_edit.sample_max_s), false},
-    {"pm_every_n", K_U8, &s_app_edit.pm_every_n, sizeof(s_app_edit.pm_every_n), false},
-    {"min_sleep_s", K_U32, &s_app_edit.min_sleep_s, sizeof(s_app_edit.min_sleep_s), false},
-    {"rh_flag", K_F32, &s_app_edit.rh_flag, sizeof(s_app_edit.rh_flag), false},
-    {"rh_skip_on", K_F32, &s_app_edit.rh_skip_on, sizeof(s_app_edit.rh_skip_on), false},
-    {"rh_skip_off", K_F32, &s_app_edit.rh_skip_off, sizeof(s_app_edit.rh_skip_off), false},
-    {"heater_rh", K_F32, &s_app_edit.heater_rh, sizeof(s_app_edit.heater_rh), false},
-    {"heater_high_for_s", K_U32, &s_app_edit.heater_high_for_s, sizeof(s_app_edit.heater_high_for_s), false},
-    {"heater_repeat_s", K_U32, &s_app_edit.heater_repeat_s, sizeof(s_app_edit.heater_repeat_s), false},
-    {"heater_settle_s", K_U32, &s_app_edit.heater_settle_s, sizeof(s_app_edit.heater_settle_s), false},
+    NET_KEY("wifi_ssid", wifi_ssid, false),
+    NET_KEY("wifi_pass", wifi_pass, true),
+    NET_KEY("ifx_url", ifx_url, false),
+    NET_KEY("ifx_org", ifx_org, false),
+    NET_KEY("ifx_bucket", ifx_bucket, false),
+    NET_KEY("ifx_token", ifx_token, true),
+    NET_KEY("ntp_server", ntp_server, false),
+    NET_KEY("loc", loc, false),
+    APP_KEY("interval_s", K_U32, interval_s, APP_MIN_INTERVAL_S, APP_MAX_INTERVAL_S),
+    APP_KEY("warmup_s", K_U32, warmup_s, APP_MIN_WARMUP_S, APP_MAX_WARMUP_S),
+    APP_KEY("frames", K_U8, frames, APP_MIN_FRAMES, APP_MAX_FRAMES),
+    APP_KEY("sample_max_s", K_U32, sample_max_s, APP_MIN_SAMPLE_MAX_S, APP_MAX_SAMPLE_MAX_S),
+    APP_KEY("pm_every_n", K_U8, pm_every_n, APP_MIN_PM_EVERY_N, APP_MAX_PM_EVERY_N),
+    APP_KEY("rh_flag", K_F32, rh_flag, APP_MIN_RH, APP_MAX_RH),
+    APP_KEY("rh_skip_on", K_F32, rh_skip_on, APP_MIN_RH, APP_MAX_RH),
+    APP_KEY("rh_skip_off", K_F32, rh_skip_off, APP_MIN_RH, APP_MAX_RH),
+    APP_KEY("heater_rh", K_F32, heater_rh, APP_MIN_RH, APP_MAX_RH),
+    APP_KEY("heater_high_for_s", K_U32, heater_high_for_s, APP_MIN_HEATER_HIGH_FOR_S, APP_MAX_HEATER_HIGH_FOR_S),
+    APP_KEY("heater_repeat_s", K_U32, heater_repeat_s, APP_MIN_HEATER_REPEAT_S, APP_MAX_HEATER_REPEAT_S),
+    APP_KEY("heater_settle_s", K_U32, heater_settle_s, APP_MIN_HEATER_SETTLE_S, APP_MAX_HEATER_SETTLE_S),
 };
 static const size_t KEY_COUNT = sizeof(KEYS) / sizeof(KEYS[0]);
 
-// Clamps out-of-range values. Returns false if anything was changed.
-static bool validate_app(app_cfg_t *c)
+static const cfg_key_t *find_key(const char *name)
+{
+  for (size_t i = 0; i < KEY_COUNT; i++)
+    if (strcmp(KEYS[i].name, name) == 0)
+      return &KEYS[i];
+  return NULL;
+}
+
+static double num_get(const cfg_key_t *k)
+{
+  switch (k->type)
+  {
+  case K_U32:
+    return *(const uint32_t *)k->ptr;
+  case K_U8:
+    return *(const uint8_t *)k->ptr;
+  case K_F32:
+    return *(const float *)k->ptr;
+  default:
+    return 0;
+  }
+}
+
+static void num_set(const cfg_key_t *k, double v)
+{
+  switch (k->type)
+  {
+  case K_U32:
+    *(uint32_t *)k->ptr = (uint32_t)v;
+    break;
+  case K_U8:
+    *(uint8_t *)k->ptr = (uint8_t)v;
+    break;
+  case K_F32:
+    *(float *)k->ptr = (float)v;
+    break;
+  default:
+    break;
+  }
+}
+
+// The PM sensor has to warm up and sample before the slot, and the next cycle starts that much
+// before its own slot: both must fit inside one interval.
+static uint32_t lead_s(const app_cfg_t *c)
+{
+  return c->warmup_s + c->sample_max_s + (APP_LEAD_MARGIN_MS + 999) / 1000;
+}
+
+// Stored values from older firmware: clamp into the current limits. false: something changed.
+static bool clamp_stored(void)
 {
   bool ok = true;
-  if (c->interval_s < APP_MIN_INTERVAL_S)
+  for (size_t i = 0; i < KEY_COUNT; i++)
   {
-    c->interval_s = APP_MIN_INTERVAL_S;
+    const cfg_key_t *k = &KEYS[i];
+    if (k->type == K_STR)
+      continue;
+    double v = num_get(k);
+    if (!(v >= k->min)) // also catches NaN
+      v = k->min;
+    else if (v > k->max)
+      v = k->max;
+    else
+      continue;
+    num_set(k, v);
     ok = false;
   }
-  if (c->frames < APP_MIN_FRAMES || c->frames > APP_MAX_FRAMES)
+  if (s_app_edit.rh_skip_off > s_app_edit.rh_skip_on)
   {
-    c->frames = c->frames < APP_MIN_FRAMES ? APP_MIN_FRAMES : APP_MAX_FRAMES;
+    s_app_edit.rh_skip_off = s_app_edit.rh_skip_on;
     ok = false;
   }
-  if (c->pm_every_n < 1)
+  if (lead_s(&s_app_edit) >= s_app_edit.interval_s)
   {
-    c->pm_every_n = 1;
-    ok = false;
-  }
-  if (c->sample_max_s < APP_MIN_SAMPLE_MAX_S)
-  {
-    c->sample_max_s = APP_MIN_SAMPLE_MAX_S;
-    ok = false;
-  }
-  if (c->rh_skip_off > c->rh_skip_on)
-  {
-    c->rh_skip_off = c->rh_skip_on;
+    s_app_edit.interval_s = lead_s(&s_app_edit) + 1;
     ok = false;
   }
   return ok;
@@ -135,6 +190,41 @@ static void make_device_id(void)
 
 // ---------------- public ----------------
 
+// Measurement settings as stored by version 1 (it had min_sleep_s): converted on load, so an
+// update keeps them. The stored copy is rewritten in the new layout on the next save.
+typedef struct
+{
+  uint32_t interval_s;
+  uint32_t warmup_s;
+  uint8_t frames;
+  uint32_t sample_max_s;
+  uint8_t pm_every_n;
+  uint32_t min_sleep_s;
+  float rh_flag;
+  float rh_skip_on;
+  float rh_skip_off;
+  float heater_rh;
+  uint32_t heater_high_for_s;
+  uint32_t heater_repeat_s;
+  uint32_t heater_settle_s;
+} app_cfg_v1_t;
+
+static void from_v1(const app_cfg_v1_t *o, app_cfg_t *c)
+{
+  c->interval_s = o->interval_s;
+  c->warmup_s = o->warmup_s;
+  c->frames = o->frames;
+  c->sample_max_s = o->sample_max_s;
+  c->pm_every_n = o->pm_every_n;
+  c->rh_flag = o->rh_flag;
+  c->rh_skip_on = o->rh_skip_on;
+  c->rh_skip_off = o->rh_skip_off;
+  c->heater_rh = o->heater_rh;
+  c->heater_high_for_s = o->heater_high_for_s;
+  c->heater_repeat_s = o->heater_repeat_s;
+  c->heater_settle_s = o->heater_settle_s;
+}
+
 cfg_err_t config_init(void)
 {
   cfg_err_t ret = CFG_OK;
@@ -154,13 +244,24 @@ cfg_err_t config_init(void)
   s_boots = prefs.getUInt("boots", 0) + 1;
   prefs.putUInt("boots", s_boots);
 
-  if (prefs.getUShort("ver", 0) == APP_CFG_VERSION && prefs.getBytesLength("app") == sizeof(s_app_edit) &&
-      prefs.getBytesLength("net") == sizeof(s_net_edit))
+  const uint16_t ver = prefs.getUShort("ver", 0);
+  const size_t app_len = prefs.getBytesLength("app");
+  const bool net_ok = prefs.getBytesLength("net") == sizeof(s_net_edit);
+  if (ver == APP_CFG_VERSION && app_len == sizeof(s_app_edit) && net_ok)
   {
     prefs.getBytes("app", &s_app_edit, sizeof(s_app_edit));
     prefs.getBytes("net", &s_net_edit, sizeof(s_net_edit));
     terminate_strings();
     LOGI("cfg", "loaded from NVS (boot %lu)", (unsigned long)s_boots);
+  }
+  else if (ver == 1 && app_len == sizeof(app_cfg_v1_t) && net_ok)
+  {
+    app_cfg_v1_t old;
+    prefs.getBytes("app", &old, sizeof(old));
+    from_v1(&old, &s_app_edit);
+    prefs.getBytes("net", &s_net_edit, sizeof(s_net_edit));
+    terminate_strings();
+    LOGI("cfg", "loaded from NVS, converted from version 1 (boot %lu)", (unsigned long)s_boots);
   }
   else
   {
@@ -168,7 +269,7 @@ cfg_err_t config_init(void)
   }
   prefs.end();
 
-  if (!validate_app(&s_app_edit))
+  if (!clamp_stored())
   {
     LOGW("cfg", "stored values out of range, corrected");
     ret = CFG_ERR_CORRECTED;
@@ -219,60 +320,101 @@ void config_restore(void)
 
 bool config_pending(void)
 {
-  return memcmp(&s_app, &s_app_edit, sizeof(s_app)) != 0 || memcmp(&s_net, &s_net_edit, sizeof(s_net)) != 0;
+  return memcmp(&s_net, &s_net_edit, sizeof(s_net)) != 0;
+}
+
+uint32_t config_app_generation(void)
+{
+  return s_app_gen;
 }
 
 cfg_err_t config_set(const char *key, const char *value)
 {
-  const cfg_key_t *k = NULL;
-  for (size_t i = 0; i < KEY_COUNT; i++)
-    if (strcmp(KEYS[i].name, key) == 0)
-      k = &KEYS[i];
+  const cfg_key_t *k = find_key(key);
   if (!k)
     return CFG_ERR_KEY;
 
-  char *end = NULL;
-  switch (k->type)
+  if (k->type == K_STR)
   {
-  case K_STR:
     if (strlen(value) >= k->size)
       return CFG_ERR_VALUE;
     strncpy((char *)k->ptr, value, k->size); // zero-fills the rest: edits compare cleanly
     return CFG_OK;
-  case K_U32:
-  case K_U8:
-  {
-    unsigned long v = strtoul(value, &end, 10);
-    if (end == value || *end || (k->type == K_U8 && v > 255))
-      return CFG_ERR_VALUE;
-    if (k->type == K_U8)
-      *(uint8_t *)k->ptr = (uint8_t)v;
-    else
-      *(uint32_t *)k->ptr = (uint32_t)v;
-    break;
   }
-  case K_F32:
-  {
-    float v = strtof(value, &end);
-    if (end == value || *end || !isfinite(v))
-      return CFG_ERR_VALUE;
-    *(float *)k->ptr = v;
-    break;
-  }
-  }
-  return validate_app(&s_app_edit) ? CFG_OK : CFG_ERR_CORRECTED;
+
+  char *end = NULL;
+  double v;
+  if (k->type == K_F32)
+    v = strtod(value, &end);
+  else
+    v = (double)strtoul(value, &end, 10);
+  if (end == value || *end || !isfinite(v) || (k->type != K_F32 && value[0] == '-'))
+    return CFG_ERR_VALUE;
+  if (v < k->min || v > k->max)
+    return CFG_ERR_RANGE;
+  num_set(k, v);
+  return CFG_OK;
 }
 
-cfg_err_t config_save(void)
+cfg_err_t config_check(const char **key, char *msg, size_t cap)
+{
+  const app_cfg_t *c = &s_app_edit;
+  if (c->rh_skip_off > c->rh_skip_on)
+  {
+    *key = "rh_skip_off";
+    snprintf(msg, cap, "must not be above rh_skip_on (%g %%)", c->rh_skip_on);
+    return CFG_ERR_RANGE;
+  }
+  const uint32_t lead = lead_s(c);
+  if (lead >= c->interval_s)
+  {
+    // Report it on the value that was changed.
+    if (c->interval_s != s_app.interval_s)
+    {
+      *key = "interval_s";
+      snprintf(msg, cap, "must be longer than warmup_s + sample_max_s + %u s (%lu s)",
+               (unsigned)((APP_LEAD_MARGIN_MS + 999) / 1000), (unsigned long)lead);
+    }
+    else
+    {
+      *key = c->warmup_s != s_app.warmup_s ? "warmup_s" : "sample_max_s";
+      snprintf(msg, cap, "warmup_s + sample_max_s + %u s must be shorter than interval_s (%lu s)",
+               (unsigned)((APP_LEAD_MARGIN_MS + 999) / 1000), (unsigned long)c->interval_s);
+    }
+    return CFG_ERR_RANGE;
+  }
+  return CFG_OK;
+}
+
+static cfg_err_t nvs_write(const app_cfg_t *app, const net_cfg_t *net)
 {
   Preferences prefs;
   if (!prefs.begin(APP_NVS_NAMESPACE, false))
     return CFG_ERR_NVS;
-  bool ok = prefs.putBytes("app", &s_app_edit, sizeof(s_app_edit)) == sizeof(s_app_edit) &&
-            prefs.putBytes("net", &s_net_edit, sizeof(s_net_edit)) == sizeof(s_net_edit) &&
+  bool ok = prefs.putBytes("app", app, sizeof(*app)) == sizeof(*app) &&
+            prefs.putBytes("net", net, sizeof(*net)) == sizeof(*net) &&
             prefs.putUShort("ver", APP_CFG_VERSION) == sizeof(uint16_t);
   prefs.end();
   return ok ? CFG_OK : CFG_ERR_NVS;
+}
+
+cfg_err_t config_save(void)
+{
+  const char *key;
+  char msg[8];
+  if (config_check(&key, msg, sizeof(msg)) != CFG_OK)
+    return CFG_ERR_RANGE;
+  cfg_err_t err = nvs_write(&s_app_edit, &s_net_edit);
+  if (err != CFG_OK)
+    return err;
+
+  // Measurement settings take effect now; the network part after a restart.
+  if (memcmp(&s_app, &s_app_edit, sizeof(s_app)) != 0)
+  {
+    memcpy(&s_app, &s_app_edit, sizeof(s_app));
+    s_app_gen++;
+  }
+  return CFG_OK;
 }
 
 cfg_err_t config_store_wifi(const char *ssid, const char *pass)
@@ -283,7 +425,8 @@ cfg_err_t config_store_wifi(const char *ssid, const char *pass)
   strncpy(s_net.wifi_pass, pass, sizeof(s_net.wifi_pass));
   strncpy(s_net_edit.wifi_ssid, ssid, sizeof(s_net_edit.wifi_ssid));
   strncpy(s_net_edit.wifi_pass, pass, sizeof(s_net_edit.wifi_pass));
-  return config_save();
+  // The running measurement settings, not unsaved edits of them.
+  return nvs_write(&s_app, &s_net_edit);
 }
 
 cfg_err_t config_erase(void)
@@ -300,6 +443,12 @@ cfg_err_t config_erase(void)
   return CFG_OK;
 }
 
+int config_key_index(const char *name)
+{
+  const cfg_key_t *k = find_key(name);
+  return k ? (int)(k - KEYS) : -1;
+}
+
 size_t config_key_count(void)
 {
   return KEY_COUNT;
@@ -312,6 +461,9 @@ bool config_key(size_t i, cfg_key_info_t *out, char *value, size_t cap)
   const cfg_key_t *k = &KEYS[i];
   out->name = k->name;
   out->secret = k->secret;
+  out->live = k->live;
+  out->min = k->min;
+  out->max = k->max;
   out->max_len = k->type == K_STR ? k->size - 1 : 0;
   out->set = true;
   value[0] = '\0';
@@ -342,7 +494,7 @@ bool config_key(size_t i, cfg_key_info_t *out, char *value, size_t cap)
 void config_print(void)
 {
   Serial.printf("device id %s, boot %lu%s\n", s_dev_id, (unsigned long)s_boots,
-                config_pending() ? ", edited values below apply after reboot" : "");
+                config_pending() ? ", saved network settings apply after reboot" : "");
   for (size_t i = 0; i < KEY_COUNT; i++)
   {
     const cfg_key_t *k = &KEYS[i];
