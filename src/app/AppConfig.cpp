@@ -49,33 +49,40 @@ typedef struct
   bool secret;
 } cfg_key_t;
 
+// Active settings: loaded at boot, never changed while running (other tasks read them).
 static app_cfg_t s_app;
 static net_cfg_t s_net;
+// Edited settings: what set/save/defaults work on; active after the next boot.
+static app_cfg_t s_app_edit;
+static net_cfg_t s_net_edit;
+// config_snapshot() copy of the edited settings
+static app_cfg_t s_app_snap;
+static net_cfg_t s_net_snap;
 static char s_dev_id[13];
 static uint32_t s_boots;
 
 static const cfg_key_t KEYS[] = {
-    {"wifi_ssid", K_STR, s_net.wifi_ssid, sizeof(s_net.wifi_ssid), false},
-    {"wifi_pass", K_STR, s_net.wifi_pass, sizeof(s_net.wifi_pass), true},
-    {"ifx_url", K_STR, s_net.ifx_url, sizeof(s_net.ifx_url), false},
-    {"ifx_org", K_STR, s_net.ifx_org, sizeof(s_net.ifx_org), false},
-    {"ifx_bucket", K_STR, s_net.ifx_bucket, sizeof(s_net.ifx_bucket), false},
-    {"ifx_token", K_STR, s_net.ifx_token, sizeof(s_net.ifx_token), true},
-    {"ntp_server", K_STR, s_net.ntp_server, sizeof(s_net.ntp_server), false},
-    {"loc", K_STR, s_net.loc, sizeof(s_net.loc), false},
-    {"interval_s", K_U32, &s_app.interval_s, sizeof(s_app.interval_s), false},
-    {"warmup_s", K_U32, &s_app.warmup_s, sizeof(s_app.warmup_s), false},
-    {"frames", K_U8, &s_app.frames, sizeof(s_app.frames), false},
-    {"sample_max_s", K_U32, &s_app.sample_max_s, sizeof(s_app.sample_max_s), false},
-    {"pm_every_n", K_U8, &s_app.pm_every_n, sizeof(s_app.pm_every_n), false},
-    {"min_sleep_s", K_U32, &s_app.min_sleep_s, sizeof(s_app.min_sleep_s), false},
-    {"rh_flag", K_F32, &s_app.rh_flag, sizeof(s_app.rh_flag), false},
-    {"rh_skip_on", K_F32, &s_app.rh_skip_on, sizeof(s_app.rh_skip_on), false},
-    {"rh_skip_off", K_F32, &s_app.rh_skip_off, sizeof(s_app.rh_skip_off), false},
-    {"heater_rh", K_F32, &s_app.heater_rh, sizeof(s_app.heater_rh), false},
-    {"heater_high_for_s", K_U32, &s_app.heater_high_for_s, sizeof(s_app.heater_high_for_s), false},
-    {"heater_repeat_s", K_U32, &s_app.heater_repeat_s, sizeof(s_app.heater_repeat_s), false},
-    {"heater_settle_s", K_U32, &s_app.heater_settle_s, sizeof(s_app.heater_settle_s), false},
+    {"wifi_ssid", K_STR, s_net_edit.wifi_ssid, sizeof(s_net_edit.wifi_ssid), false},
+    {"wifi_pass", K_STR, s_net_edit.wifi_pass, sizeof(s_net_edit.wifi_pass), true},
+    {"ifx_url", K_STR, s_net_edit.ifx_url, sizeof(s_net_edit.ifx_url), false},
+    {"ifx_org", K_STR, s_net_edit.ifx_org, sizeof(s_net_edit.ifx_org), false},
+    {"ifx_bucket", K_STR, s_net_edit.ifx_bucket, sizeof(s_net_edit.ifx_bucket), false},
+    {"ifx_token", K_STR, s_net_edit.ifx_token, sizeof(s_net_edit.ifx_token), true},
+    {"ntp_server", K_STR, s_net_edit.ntp_server, sizeof(s_net_edit.ntp_server), false},
+    {"loc", K_STR, s_net_edit.loc, sizeof(s_net_edit.loc), false},
+    {"interval_s", K_U32, &s_app_edit.interval_s, sizeof(s_app_edit.interval_s), false},
+    {"warmup_s", K_U32, &s_app_edit.warmup_s, sizeof(s_app_edit.warmup_s), false},
+    {"frames", K_U8, &s_app_edit.frames, sizeof(s_app_edit.frames), false},
+    {"sample_max_s", K_U32, &s_app_edit.sample_max_s, sizeof(s_app_edit.sample_max_s), false},
+    {"pm_every_n", K_U8, &s_app_edit.pm_every_n, sizeof(s_app_edit.pm_every_n), false},
+    {"min_sleep_s", K_U32, &s_app_edit.min_sleep_s, sizeof(s_app_edit.min_sleep_s), false},
+    {"rh_flag", K_F32, &s_app_edit.rh_flag, sizeof(s_app_edit.rh_flag), false},
+    {"rh_skip_on", K_F32, &s_app_edit.rh_skip_on, sizeof(s_app_edit.rh_skip_on), false},
+    {"rh_skip_off", K_F32, &s_app_edit.rh_skip_off, sizeof(s_app_edit.rh_skip_off), false},
+    {"heater_rh", K_F32, &s_app_edit.heater_rh, sizeof(s_app_edit.heater_rh), false},
+    {"heater_high_for_s", K_U32, &s_app_edit.heater_high_for_s, sizeof(s_app_edit.heater_high_for_s), false},
+    {"heater_repeat_s", K_U32, &s_app_edit.heater_repeat_s, sizeof(s_app_edit.heater_repeat_s), false},
+    {"heater_settle_s", K_U32, &s_app_edit.heater_settle_s, sizeof(s_app_edit.heater_settle_s), false},
 };
 static const size_t KEY_COUNT = sizeof(KEYS) / sizeof(KEYS[0]);
 
@@ -139,17 +146,19 @@ cfg_err_t config_init(void)
   if (!prefs.begin(APP_NVS_NAMESPACE, false))
   {
     LOGE("cfg", "NVS not available, using defaults");
+    memcpy(&s_app, &s_app_edit, sizeof(s_app));
+    memcpy(&s_net, &s_net_edit, sizeof(s_net));
     return CFG_ERR_NVS;
   }
 
   s_boots = prefs.getUInt("boots", 0) + 1;
   prefs.putUInt("boots", s_boots);
 
-  if (prefs.getUShort("ver", 0) == APP_CFG_VERSION && prefs.getBytesLength("app") == sizeof(s_app) &&
-      prefs.getBytesLength("net") == sizeof(s_net))
+  if (prefs.getUShort("ver", 0) == APP_CFG_VERSION && prefs.getBytesLength("app") == sizeof(s_app_edit) &&
+      prefs.getBytesLength("net") == sizeof(s_net_edit))
   {
-    prefs.getBytes("app", &s_app, sizeof(s_app));
-    prefs.getBytes("net", &s_net, sizeof(s_net));
+    prefs.getBytes("app", &s_app_edit, sizeof(s_app_edit));
+    prefs.getBytes("net", &s_net_edit, sizeof(s_net_edit));
     terminate_strings();
     LOGI("cfg", "loaded from NVS (boot %lu)", (unsigned long)s_boots);
   }
@@ -159,11 +168,13 @@ cfg_err_t config_init(void)
   }
   prefs.end();
 
-  if (!validate_app(&s_app))
+  if (!validate_app(&s_app_edit))
   {
     LOGW("cfg", "stored values out of range, corrected");
     ret = CFG_ERR_CORRECTED;
   }
+  memcpy(&s_app, &s_app_edit, sizeof(s_app));
+  memcpy(&s_net, &s_net_edit, sizeof(s_net));
   LOGI("cfg", "device id %s", s_dev_id);
   return ret;
 }
@@ -190,8 +201,25 @@ uint32_t config_boot_count(void)
 
 void config_load_defaults(void)
 {
-  s_app = APP_CFG_DEFAULT;
-  s_net = NET_CFG_DEFAULT;
+  memcpy(&s_app_edit, &APP_CFG_DEFAULT, sizeof(s_app_edit));
+  memcpy(&s_net_edit, &NET_CFG_DEFAULT, sizeof(s_net_edit));
+}
+
+void config_snapshot(void)
+{
+  memcpy(&s_app_snap, &s_app_edit, sizeof(s_app_snap));
+  memcpy(&s_net_snap, &s_net_edit, sizeof(s_net_snap));
+}
+
+void config_restore(void)
+{
+  memcpy(&s_app_edit, &s_app_snap, sizeof(s_app_edit));
+  memcpy(&s_net_edit, &s_net_snap, sizeof(s_net_edit));
+}
+
+bool config_pending(void)
+{
+  return memcmp(&s_app, &s_app_edit, sizeof(s_app)) != 0 || memcmp(&s_net, &s_net_edit, sizeof(s_net)) != 0;
 }
 
 cfg_err_t config_set(const char *key, const char *value)
@@ -209,7 +237,7 @@ cfg_err_t config_set(const char *key, const char *value)
   case K_STR:
     if (strlen(value) >= k->size)
       return CFG_ERR_VALUE;
-    strcpy((char *)k->ptr, value);
+    strncpy((char *)k->ptr, value, k->size); // zero-fills the rest: edits compare cleanly
     return CFG_OK;
   case K_U32:
   case K_U8:
@@ -226,13 +254,13 @@ cfg_err_t config_set(const char *key, const char *value)
   case K_F32:
   {
     float v = strtof(value, &end);
-    if (end == value || *end)
+    if (end == value || *end || !isfinite(v))
       return CFG_ERR_VALUE;
     *(float *)k->ptr = v;
     break;
   }
   }
-  return validate_app(&s_app) ? CFG_OK : CFG_ERR_CORRECTED;
+  return validate_app(&s_app_edit) ? CFG_OK : CFG_ERR_CORRECTED;
 }
 
 cfg_err_t config_save(void)
@@ -240,16 +268,56 @@ cfg_err_t config_save(void)
   Preferences prefs;
   if (!prefs.begin(APP_NVS_NAMESPACE, false))
     return CFG_ERR_NVS;
-  bool ok = prefs.putBytes("app", &s_app, sizeof(s_app)) == sizeof(s_app) &&
-            prefs.putBytes("net", &s_net, sizeof(s_net)) == sizeof(s_net) &&
+  bool ok = prefs.putBytes("app", &s_app_edit, sizeof(s_app_edit)) == sizeof(s_app_edit) &&
+            prefs.putBytes("net", &s_net_edit, sizeof(s_net_edit)) == sizeof(s_net_edit) &&
             prefs.putUShort("ver", APP_CFG_VERSION) == sizeof(uint16_t);
   prefs.end();
   return ok ? CFG_OK : CFG_ERR_NVS;
 }
 
+size_t config_key_count(void)
+{
+  return KEY_COUNT;
+}
+
+bool config_key(size_t i, cfg_key_info_t *out, char *value, size_t cap)
+{
+  if (i >= KEY_COUNT || cap == 0)
+    return false;
+  const cfg_key_t *k = &KEYS[i];
+  out->name = k->name;
+  out->secret = k->secret;
+  out->max_len = k->type == K_STR ? k->size - 1 : 0;
+  out->set = true;
+  value[0] = '\0';
+  switch (k->type)
+  {
+  case K_STR:
+    out->type = CFG_TYPE_STR;
+    out->set = ((const char *)k->ptr)[0] != '\0';
+    if (!k->secret)
+      snprintf(value, cap, "%s", (const char *)k->ptr);
+    break;
+  case K_U32:
+    out->type = CFG_TYPE_INT;
+    snprintf(value, cap, "%lu", (unsigned long)*(const uint32_t *)k->ptr);
+    break;
+  case K_U8:
+    out->type = CFG_TYPE_INT;
+    snprintf(value, cap, "%u", *(const uint8_t *)k->ptr);
+    break;
+  case K_F32:
+    out->type = CFG_TYPE_FLOAT;
+    snprintf(value, cap, "%g", *(const float *)k->ptr);
+    break;
+  }
+  return true;
+}
+
 void config_print(void)
 {
-  Serial.printf("device id %s, boot %lu\n", s_dev_id, (unsigned long)s_boots);
+  Serial.printf("device id %s, boot %lu%s\n", s_dev_id, (unsigned long)s_boots,
+                config_pending() ? ", edited values below apply after reboot" : "");
   for (size_t i = 0; i < KEY_COUNT; i++)
   {
     const cfg_key_t *k = &KEYS[i];

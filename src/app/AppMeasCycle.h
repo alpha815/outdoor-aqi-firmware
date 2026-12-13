@@ -24,4 +24,24 @@ void cycle_request_heater(void);         // one heater pulse now (duty guard may
 // Align scheduled slots to wall-clock multiples of interval_s. Applied when the cycle is idle.
 void cycle_align_to_clock(uint64_t epoch_ms);
 bool cycle_active(void);              // a cycle or heater pulse is in progress
+
+typedef struct
+{
+  const char *phase;
+  uint32_t phase_ms;     // time in the current phase
+  int32_t next_point_ms; // until the next scheduled slot (during a cycle: the one after it)
+  bool in_cycle;         // a measurement is running (fields below describe it)
+  bool manual;
+  int32_t point_ms;      // until this cycle's point is taken
+  const char *pm;        // pending / running / ok / skip_rh / skip_sched / err
+  uint16_t frames;       // PM frames collected so far
+  uint32_t cycles;
+  uint32_t pm_err_cycles;
+  uint32_t rh_skip_cycles;
+  bool pm_paused;      // humidity policy is skipping PM
+  uint32_t rh_high_ms; // RH continuously >= heater_rh this long
+} cycle_status_t;
+
+void cycle_status(cycle_status_t *out);
+bool cycle_last_point(aqi_point_t *out); // false before the first point
 void cycle_print_status(void);

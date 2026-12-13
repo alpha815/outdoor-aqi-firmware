@@ -1,5 +1,7 @@
 #include "NetManager.h"
 
+#include <ESPmDNS.h>
+
 void NetManager::begin(const Config &cfg)
 {
   _cfg = cfg;
@@ -15,6 +17,10 @@ void NetManager::begin(const Config &cfg)
     WiFi.begin(_cfg.ssid, _cfg.pass);
   else
     startAp();
+
+  _mdns = MDNS.begin(_cfg.hostname);
+  if (_mdns && _cfg.httpPort)
+    MDNS.addService("http", "tcp", _cfg.httpPort);
 }
 
 void NetManager::run()

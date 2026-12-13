@@ -1,23 +1,39 @@
 #include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "App.h"
 #include "AppAqiPoint.h"
 #include "AppBatReader.h"
 #include "AppConfig.h"
+#include "AppConsole.h"
 #include "AppLog.h"
 #include "AppMeasCycle.h"
 #include "AppNet.h"
 #include "AppSensors.h"
 #include "AppStatusLed.h"
 #include "AppUplink.h"
+#include "AppWeb.h"
 #include "Board.h"
+#include "OtaGuard.h"
 
+static SemaphoreHandle_t s_lock;
+static OtaGuard s_ota;
 static uint32_t s_sync_seen;
+
+static void update_check(void)
+{
+  OtaGuard::State before = s_ota.state();
+  s_ota.run(net_is_up());
+  if (before == OtaGuard::State::Pending && s_ota.state() == OtaGuard::State::Confirmed)
+    LOGI("update", "firmware %s confirmed", APP_FW_VERSION);
+}
 
 app_err_t app_init(void)
 {
   app_err_t ret = APP_OK;
 
+  s_lock = xSemaphoreCreateMutex();
   status_led_init();
 
   if (config_init() != CFG_OK)
@@ -35,6 +51,14 @@ app_err_t app_init(void)
     ret = APP_ERR_UPLINK;
 
   cycle_init(config_app());
+
+  if (web_init() != WEB_OK)
+    ret = APP_ERR_WEB;
+
+  s_ota.begin(APP_OTA_CONFIRM_S * 1000UL, APP_OTA_GIVEUP_S * 1000UL);
+  if (s_ota.state() == OtaGuard::State::Pending)
+    LOGW("update", "new firmware %s on trial: kept after %u s of Wi-Fi, else rolled back", APP_FW_VERSION,
+         APP_OTA_CONFIRM_S);
   return ret;
 }
 
@@ -42,6 +66,7 @@ void app_run(void)
 {
   aqi_point_t p;
 
+  app_lock(portMAX_DELAY);
   sensors_run();
   net_run();
 
@@ -58,10 +83,32 @@ void app_run(void)
   {
     aqi_point_print(&p);
     uplink_submit(&p);
+    web_point(&p);
   }
   uplink_run();
+  console_run();
+  update_check();
 
   status_led_set(cycle_active());
+  app_unlock();
+
+  web_run(); // takes the lock itself when it needs app state
+}
+
+bool app_lock(uint32_t timeout_ms)
+{
+  TickType_t ticks = timeout_ms == portMAX_DELAY ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+  return s_lock && xSemaphoreTake(s_lock, ticks) == pdTRUE;
+}
+
+void app_unlock(void)
+{
+  xSemaphoreGive(s_lock);
+}
+
+const char *app_update_state(void)
+{
+  return OtaGuard::stateName(s_ota.state());
 }
 
 void app_request_measure(void)
@@ -80,6 +127,7 @@ void app_print_status(void)
   Serial.printf("fw %s, uptime %.1f s, heap free %lu B, min %lu B, vbat %.2f V\n", APP_FW_VERSION,
                 millis() / 1000.0f, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
                 battery_read_v());
+  Serial.printf("firmware update check: %s\n", app_update_state());
   net_print_status();
   uplink_print_status();
   sensors_print_status();

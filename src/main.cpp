@@ -1,4 +1,4 @@
-// Bootstrap: init the app, then run it with the serial console.
+// Bootstrap: init the app, then run it.
 
 #include <Arduino.h>
 
@@ -22,6 +22,5 @@ void setup()
 void loop()
 {
   app_run();
-  console_run();
   delay(APP_LOOP_DELAY_MS);
 }

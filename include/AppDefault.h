@@ -48,7 +48,7 @@
 // ---------------- Network / time ----------------
 #define APP_DEF_NTP_SERVER "pool.ntp.org"
 #define APP_NTP_FALLBACK "time.cloudflare.com"
-#define APP_DEF_LOC "unset"              // InfluxDB `loc` tag
+#define APP_DEF_LOC "outdoor"              // InfluxDB `loc` tag
 #define APP_HOSTNAME_PREFIX "aqi-"       // + last 6 hex digits of the MAC
 #define APP_AP_PASS "aqi-setup"          // setup hotspot password (>= 8 chars)
 #define APP_AP_FALLBACK_S 120            // start the setup hotspot after Wi-Fi is down this long
@@ -73,8 +73,20 @@
 // ---------------- Offline cache ----------------
 #define APP_FS_BASE "/littlefs"
 #define APP_CACHE_DIR "/littlefs/cache"
-#define APP_CACHE_KB 1024    // total cache size on flash
+#define APP_CACHE_KB 1024    // ~16 days at 1 point/min; keep ~128 KB of the fs partition free
 #define APP_CACHE_SEG_KB 32  // segment file size
+
+// ---------------- Web server / logs / firmware update ----------------
+#define APP_WEB_PORT 80
+#define APP_WEB_LOCK_MS 500      // a web request waits this long for the app loop, else 503 busy
+#define APP_WEB_JSON_CAP 3072    // status / config response buffer
+#define APP_WEB_STATUS_MS 2000   // "status" event period while a browser is listening
+#define APP_WEB_LOG_BURST 20     // log events pushed per loop pass
+#define APP_REBOOT_DELAY_MS 1000 // lets the HTTP response go out before a requested reboot
+#define APP_LOG_LINES 100        // log lines kept in RAM for the web view
+#define APP_LOG_LINE_LEN 128     // longer lines are truncated there (not on serial)
+#define APP_OTA_CONFIRM_S 30     // updated firmware: Wi-Fi up this long without a reset -> keep it
+#define APP_OTA_GIVEUP_S 600     // not confirmed this long after boot -> back to the previous one
 
 // ---------------- Settings ----------------
 #define APP_NVS_NAMESPACE "aqi"

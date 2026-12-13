@@ -9,6 +9,7 @@ void battery_init(int8_t pin, float divider)
 {
   s_pin = pin;
   s_divider = divider;
+  analogReadMilliVolts(s_pin);              // sets the pin up as an ADC channel
   analogSetPinAttenuation(s_pin, ADC_11db); // ~3.1 V max at the pin
 }
 

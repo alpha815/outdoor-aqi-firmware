@@ -27,6 +27,7 @@ void net_init(const net_cfg_t *cfg, const char *dev_id)
       .apPass = APP_AP_PASS,
       .apFallbackMs = APP_AP_FALLBACK_S * 1000UL,
       .retryMs = APP_WIFI_RETRY_S * 1000UL,
+      .httpPort = APP_WEB_PORT,
   };
   s_net.begin(nc);
   s_time.begin(cfg->ntp_server[0] ? cfg->ntp_server : APP_DEF_NTP_SERVER, APP_NTP_FALLBACK,
@@ -72,6 +73,26 @@ void net_run(void)
          tm.tm_hour, tm.tm_min, tm.tm_sec);
   }
   s_was_valid = valid;
+}
+
+void net_status(net_status_t *out)
+{
+  out->up = s_net.connected();
+  out->ssid = s_cfg->wifi_ssid;
+  snprintf(out->ip, sizeof(out->ip), "%s", out->up ? s_net.ip().toString().c_str() : "");
+  out->rssi = s_net.rssi();
+  out->connects = s_net.connects();
+  out->down_ms = out->up ? 0 : millis() - s_net.downSinceMs();
+  out->ap = s_net.apActive();
+  snprintf(out->ap_ip, sizeof(out->ap_ip), "%s", out->ap ? s_net.apIp().toString().c_str() : "");
+  out->time_valid = s_time.valid();
+  out->epoch = s_time.now();
+  out->syncs = s_time.syncCount();
+}
+
+const char *net_hostname(void)
+{
+  return s_hostname;
 }
 
 void net_print_status(void)

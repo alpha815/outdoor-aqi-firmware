@@ -16,6 +16,7 @@ static PointCache s_cache;
 static Uplink s_up;
 static aqi_tags_t s_tags;
 static bool s_task_ok;
+static bool s_cache_ok;
 
 // points waiting for the clock
 static aqi_point_t s_unsynced[APP_UNSYNCED_MAX];
@@ -111,6 +112,7 @@ upl_err_t uplink_init(const net_cfg_t *cfg, const char *dev_id)
   }
   else
   {
+    s_cache_ok = true;
     PointCache::Stats cs = s_cache.stats();
     LOGI("cache", "%lu record(s) waiting, %lu of %lu KB (fs %u/%u KB used)", (unsigned long)cs.records,
          (unsigned long)(cs.bytes / 1024), (unsigned long)(cs.capacity / 1024),
@@ -193,6 +195,29 @@ void uplink_flush(void)
 void uplink_cache_clear(void)
 {
   s_up.requestClear();
+}
+
+void uplink_status(upl_status_t *out)
+{
+  Uplink::Stats st = s_up.stats();
+  out->sent_live = st.sentLive;
+  out->sent_cached = st.sentCached;
+  out->to_cache = st.cachedTotal;
+  out->dropped = st.dropped;
+  out->write_errors = st.writeErrors;
+  out->last_result = st.lastWriteMs ? InfluxLite::resultName(st.lastResult) : "";
+  out->last_status = st.lastStatus;
+  snprintf(out->last_message, sizeof(out->last_message), "%s", st.lastMessage);
+  out->last_ok_age_ms = st.lastOkMs ? (int32_t)(millis() - st.lastOkMs) : -1;
+  out->last_duration_ms = st.lastDurationMs;
+  out->retry_in_ms = st.retryInMs;
+  out->cache_ok = s_cache_ok;
+  out->cache_records = st.cache.records;
+  out->cache_bytes = st.cache.bytes;
+  out->cache_capacity = st.cache.capacity;
+  out->cache_dropped_full = st.cache.droppedFull;
+  out->cache_dropped_corrupt = st.cache.droppedCorrupt;
+  out->held = s_unsynced_n;
 }
 
 void uplink_print_status(void)

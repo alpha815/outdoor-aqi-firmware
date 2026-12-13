@@ -11,6 +11,7 @@ static Sht4x s_sht;
 static Pms5003 s_pms;
 static PmsAverager s_avg;
 static uint32_t s_sht_serial;
+static bool s_sht_present;
 static bool s_collecting;
 static bool s_drop_next;
 
@@ -37,7 +38,8 @@ sens_err_t sensors_init(void)
 
   Wire.begin(BOARD_I2C_SDA, BOARD_I2C_SCL);
   Wire.setClock(BOARD_I2C_HZ);
-  if (!s_sht.begin(Wire))
+  s_sht_present = s_sht.begin(Wire);
+  if (!s_sht_present)
   {
     LOGE("sht4x", "not detected at 0x%02X", Sht4x::kDefaultAddress);
     ret = SENS_ERR_RHT;
@@ -61,6 +63,21 @@ void sensors_run(void)
   PmsFrame f;
   while (s_pms.poll(f))
     on_pm_frame(&f);
+}
+
+void sensors_status(sens_status_t *out)
+{
+  const PmsParser::Stats &st = s_pms.stats();
+  out->rht_present = s_sht_present;
+  out->rht_serial = s_sht_serial;
+  out->heater_pulses = s_sht.heaterActivations();
+  out->heater_cooldown_ms = s_sht.busy() ? 0 : s_sht.heaterCooldownRemainingMs();
+  out->pm_on = s_pms.awake();
+  out->pm_on_ms = s_pms.awake() ? s_pms.awakeForMs() : 0;
+  out->pm_wakes = s_pms.wakeCount();
+  out->pm_frames = st.frames;
+  out->pm_checksum_errors = st.checksumErrors;
+  out->pm_length_errors = st.lengthErrors;
 }
 
 void sensors_print_status(void)

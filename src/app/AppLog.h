@@ -1,12 +1,15 @@
 #pragma once
-// Timestamped serial logging: [uptime s] level tag message
+// Timestamped logging: [uptime s] level tag message
+// Goes to Serial and to a RAM ring of the last APP_LOG_LINES lines (web log view).
+// Safe from any task.
 
-#include <Arduino.h>
+#include <stdint.h>
+#include "LogRing.h"
 
-#define APP_LOG(lvl, tag, fmt, ...) \
-  Serial.printf("[%9.3f] %c %-6s " fmt "\n", millis() / 1000.0f, lvl, tag, ##__VA_ARGS__)
+void app_log(char lvl, const char *tag, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+LogRing *log_ring(void);
 
-#define LOGD(tag, fmt, ...) APP_LOG('D', tag, fmt, ##__VA_ARGS__)
-#define LOGI(tag, fmt, ...) APP_LOG('I', tag, fmt, ##__VA_ARGS__)
-#define LOGW(tag, fmt, ...) APP_LOG('W', tag, fmt, ##__VA_ARGS__)
-#define LOGE(tag, fmt, ...) APP_LOG('E', tag, fmt, ##__VA_ARGS__)
+#define LOGD(tag, fmt, ...) app_log('D', tag, fmt, ##__VA_ARGS__)
+#define LOGI(tag, fmt, ...) app_log('I', tag, fmt, ##__VA_ARGS__)
+#define LOGW(tag, fmt, ...) app_log('W', tag, fmt, ##__VA_ARGS__)
+#define LOGE(tag, fmt, ...) app_log('E', tag, fmt, ##__VA_ARGS__)

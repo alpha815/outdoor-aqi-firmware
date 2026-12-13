@@ -5,6 +5,7 @@
 //   while down.
 // - No credentials, or down for apFallbackMs: also opens a soft AP (AP+STA) so the device can be
 //   reached for setup. The station keeps retrying; the AP closes once the station is connected.
+// - mDNS: answers as <hostname>.local and advertises _http._tcp when httpPort is set.
 // - Call run() regularly from one task.
 
 #include <Arduino.h>
@@ -22,6 +23,7 @@ public:
     const char *apPass; // >= 8 chars, or empty for an open AP
     uint32_t apFallbackMs;
     uint32_t retryMs;
+    uint16_t httpPort; // 0: don't advertise a web server
   };
 
   void begin(const Config &cfg);
@@ -29,6 +31,7 @@ public:
 
   bool connected() const { return WiFi.isConnected(); }
   bool apActive() const { return _apActive; }
+  bool mdnsActive() const { return _mdns; }
   int8_t rssi() const { return connected() ? (int8_t)WiFi.RSSI() : 0; }
   IPAddress ip() const { return WiFi.localIP(); }
   IPAddress apIp() const { return WiFi.softAPIP(); }
@@ -41,6 +44,7 @@ private:
 
   Config _cfg = {};
   bool _apActive = false;
+  bool _mdns = false;
   bool _wasConnected = false;
   uint32_t _downSinceMs = 0;
   uint32_t _lastRetryMs = 0;

@@ -28,8 +28,23 @@ typedef struct
   float rh; // %
 } rht_t;
 
+typedef struct
+{
+  bool rht_present;
+  uint32_t rht_serial;
+  uint32_t heater_pulses;
+  uint32_t heater_cooldown_ms;
+  bool pm_on;
+  uint32_t pm_on_ms;
+  uint32_t pm_wakes;
+  uint32_t pm_frames;
+  uint32_t pm_checksum_errors;
+  uint32_t pm_length_errors;
+} sens_status_t;
+
 sens_err_t sensors_init(void); // SENS_ERR_RHT if the SHT4x is not detected (PM still usable)
 void sensors_run(void);
+void sensors_status(sens_status_t *out);
 void sensors_print_status(void);
 
 // RHT

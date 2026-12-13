@@ -388,6 +388,48 @@ bool cycle_active(void)
   return s_phase != PH_IDLE;
 }
 
+void cycle_status(cycle_status_t *out)
+{
+  uint32_t now = millis();
+  out->phase = PHASE_STR[s_phase];
+  out->phase_ms = now - s_phase_ms;
+  out->next_point_ms = (int32_t)(s_next_slot_ms - now);
+  out->in_cycle = s_phase != PH_IDLE && s_phase != PH_HEATER;
+  out->manual = out->in_cycle && s_cyc.manual;
+  out->point_ms = out->in_cycle ? (int32_t)(s_cyc.slot_ms - now) : 0;
+  out->frames = s_phase == PH_SAMPLE ? pm_collected() : (out->in_cycle ? s_cyc.pm_frames : 0);
+  switch (s_phase)
+  {
+  case PH_PRE_READ:
+    out->pm = "pending";
+    break;
+  case PH_WARMUP:
+  case PH_SAMPLE:
+    out->pm = "running";
+    break;
+  case PH_WAIT_SLOT:
+  case PH_FINAL_READ:
+    out->pm = pm_state_str(s_cyc.pm_state);
+    break;
+  default:
+    out->pm = "";
+    break;
+  }
+  out->cycles = s_seq;
+  out->pm_err_cycles = s_pm_err_cycles;
+  out->rh_skip_cycles = s_rh_skip_cycles;
+  out->pm_paused = s_rh_skipping;
+  out->rh_high_ms = heater_policy_high_ms(&s_heater, now);
+}
+
+bool cycle_last_point(aqi_point_t *out)
+{
+  if (s_point.seq == 0)
+    return false;
+  *out = s_point;
+  return true;
+}
+
 void cycle_print_status(void)
 {
   uint32_t now = millis();
