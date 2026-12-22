@@ -1,9 +1,18 @@
 # Outdoor AQI monitor firmware
 
 Firmware for an outdoor air-quality monitor: a LOLIN D32 (ESP32) with a Plantower PMS5003 particle
-sensor and a Sensirion SHT4x humidity/temperature sensor. It measures once a minute(configurable), writes to
+sensor and a Sensirion SHT4x humidity/temperature sensor. It measures once a minute (configurable), writes to
 InfluxDB 2.x on the local network, caches on flash while the database can't be reached, and has a
 small built-in web interface (live readings, Wi-Fi setup, settings, logs, firmware update).
+
+It is part of a bigger project, the work-in-progress Helia display
+([helia-firmware](https://github.com/alpha815/helia-firmware)), which is where the sensor data
+gets displayed.
+
+<p align="center">
+  <img src="docs/images/image-1.jpeg" alt="The outdoor monitor in its 3D-printed enclosure, side view" width="360">
+  <img src="docs/images/image-2.jpeg" alt="The outdoor monitor mounted on an outside wall" width="310">
+</p>
 
 Built with PlatformIO (pioarduino platform, Arduino-ESP32 3.x / ESP-IDF 5.5).
 
