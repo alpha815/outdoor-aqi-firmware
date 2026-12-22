@@ -21,6 +21,7 @@ static SemaphoreHandle_t s_lock;
 static OtaGuard s_ota;
 static uint32_t s_sync_seen;
 static uint32_t s_cfg_gen;
+static uint32_t s_net_gen;
 static bool s_factory_req;
 static uint32_t s_factory_ms; // 0: not started
 
@@ -105,6 +106,13 @@ void app_run(void)
   {
     s_cfg_gen = gen;
     cycle_apply_config(config_app());
+  }
+  // The hotspot password applies at once too.
+  uint32_t net_gen = config_net_generation();
+  if (net_gen != s_net_gen)
+  {
+    s_net_gen = net_gen;
+    net_apply_ap(config_net());
   }
 
   cycle_run();

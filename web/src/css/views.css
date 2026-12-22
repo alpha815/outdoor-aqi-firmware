@@ -375,3 +375,23 @@ form.join {
 form.join .field:first-child {
   margin-top: 0;
 }
+
+/* Network: hotspot settings */
+.apcfg form {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.apcfg h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.apcfg .actions {
+  align-items: center;
+}
+
+.apcfg .actions .note {
+  margin: 0;
+}

@@ -9,6 +9,7 @@
 static NetManager s_net;
 static TimeSync s_time;
 static char s_hostname[24];
+static char s_ap_ssid[NetManager::kSsidMax + 1];
 static const net_cfg_t *s_cfg;
 
 static bool s_was_up;
@@ -146,20 +147,51 @@ static void run_requests(void)
   }
 }
 
+// AQI-<loc>-<MAC6>: tells nodes apart when several are in setup mode. The location tag is cut
+// to fit 32 characters; characters other than letters, digits, '-' and '_' become '-'.
+static void make_ap_ssid(const char *loc, const char *dev_id)
+{
+  char tag[NetManager::kSsidMax + 1] = {};
+  const size_t tag_max = NetManager::kSsidMax - strlen(APP_AP_SSID_PREFIX) - 1 - 6;
+  size_t n = 0;
+  for (const char *p = loc; *p && n < tag_max; p++)
+  {
+    const char c = *p;
+    const bool ok = isalnum((unsigned char)c) || c == '-' || c == '_';
+    if (ok)
+      tag[n++] = c;
+    else if (n > 0 && tag[n - 1] != '-')
+      tag[n++] = '-';
+  }
+  while (n > 0 && tag[n - 1] == '-')
+    tag[--n] = '\0';
+
+  char mac6[7];
+  for (int i = 0; i < 6; i++)
+    mac6[i] = (char)toupper((unsigned char)dev_id[6 + i]);
+  mac6[6] = '\0';
+  if (n)
+    snprintf(s_ap_ssid, sizeof(s_ap_ssid), "%s%s-%s", APP_AP_SSID_PREFIX, tag, mac6);
+  else
+    snprintf(s_ap_ssid, sizeof(s_ap_ssid), "%s%s", APP_AP_SSID_PREFIX, mac6);
+}
+
 void net_init(const net_cfg_t *cfg, const char *dev_id)
 {
   s_cfg = cfg;
   snprintf(s_hostname, sizeof(s_hostname), "%s%s", APP_HOSTNAME_PREFIX, dev_id + 6);
+  make_ap_ssid(cfg->loc, dev_id);
 
   NetManager::Config nc = {
       .ssid = cfg->wifi_ssid,
       .pass = cfg->wifi_pass,
       .hostname = s_hostname,
-      .apSsid = s_hostname,
-      .apPass = APP_AP_PASS,
+      .apSsid = s_ap_ssid,
+      .apPass = cfg->ap_pass,
       .apFallbackMs = APP_AP_FALLBACK_S * 1000UL,
       .apCloseDelayMs = APP_AP_CLOSE_DELAY_S * 1000UL,
       .retryMs = APP_WIFI_RETRY_S * 1000UL,
+      .apClientRetryMs = APP_WIFI_RETRY_AP_CLIENTS_S * 1000UL,
       .httpPort = APP_WEB_PORT,
   };
   s_net.begin(nc);
@@ -167,7 +199,7 @@ void net_init(const net_cfg_t *cfg, const char *dev_id)
                APP_CLOCK_VALID_EPOCH, APP_NTP_SYNC_S * 1000UL);
 
   if (cfg->wifi_ssid[0])
-    LOGI("net", "hostname %s, connecting to \"%s\"", s_hostname, cfg->wifi_ssid);
+    LOGI("net", "hostname %s, hotspot \"%s\", connecting to \"%s\"", s_hostname, s_ap_ssid, cfg->wifi_ssid);
   else
     LOGW("net", "no Wi-Fi configured: use the setup hotspot or `set wifi_ssid ...`");
 }
@@ -191,7 +223,7 @@ void net_run(void)
   if (ap != s_was_ap)
   {
     if (ap)
-      LOGI("net", "setup hotspot \"%s\" up, ip %s", s_hostname, s_net.apIp().toString().c_str());
+      LOGI("net", "setup hotspot \"%s\" up, ip %s", s_ap_ssid, s_net.apIp().toString().c_str());
     else
       LOGI("net", "setup hotspot closed");
     s_was_ap = ap;
@@ -236,6 +268,17 @@ const char *net_hostname(void)
   return s_hostname;
 }
 
+void net_apply_ap(const net_cfg_t *cfg)
+{
+  const bool restart = s_net.setAp(cfg->ap_pass, APP_AP_FALLBACK_S * 1000UL);
+  LOGI("net", "hotspot settings applied%s", restart ? ", hotspot restarts with the new password" : "");
+}
+
+const char *net_ap_ssid(void)
+{
+  return s_ap_ssid;
+}
+
 void net_print_status(void)
 {
   if (s_net.connected())
@@ -245,7 +288,7 @@ void net_print_status(void)
     Serial.printf("wifi down for %lu s (\"%s\")\n", (unsigned long)((millis() - s_net.downSinceMs()) / 1000),
                   s_net.ssid());
   if (s_net.apActive())
-    Serial.printf("setup hotspot \"%s\" at %s\n", s_hostname, s_net.apIp().toString().c_str());
+    Serial.printf("setup hotspot \"%s\" at %s\n", s_ap_ssid, s_net.apIp().toString().c_str());
   Serial.printf("clock %s, ntp \"%s\", syncs %lu\n", s_time.valid() ? "set" : "NOT SET",
                 s_cfg->ntp_server, (unsigned long)s_time.syncCount());
 }
@@ -351,6 +394,7 @@ void net_join_status(net_join_t *out)
   out->reason = s_join == NET_JOIN_IDLE ? 0 : s_net.joinReason();
   out->elapsed_ms = s_join_req ? 0 : s_net.joinElapsedMs();
 }
+
 
 void net_ap_request(bool on)
 {

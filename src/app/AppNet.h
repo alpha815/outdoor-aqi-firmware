@@ -72,9 +72,11 @@ typedef enum
 
 void net_init(const net_cfg_t *cfg, const char *dev_id); // cfg must stay valid (static)
 void net_run(void);
+void net_apply_ap(const net_cfg_t *cfg); // new hotspot password (an open hotspot restarts)
 void net_status(net_status_t *out);
 void net_print_status(void);
-const char *net_hostname(void); // also the setup hotspot name and the mDNS name (.local)
+const char *net_hostname(void); // mDNS name (.local) and DHCP hostname: aqi-<last 6 hex digits of the MAC>
+const char *net_ap_ssid(void);  // setup hotspot name: AQI-<loc>-<last 6 hex digits of the MAC, upper case>
 
 bool net_is_up(void); // station connected (safe from any task)
 int8_t net_rssi(void);

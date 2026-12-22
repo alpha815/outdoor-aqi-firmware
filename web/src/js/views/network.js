@@ -1,12 +1,16 @@
-// Network: Wi-Fi connection, setup hotspot, scan and join a network.
+// Network: Wi-Fi connection, setup hotspot (state and password), scan and join a network.
 //
 // Joining is tried live: the device leaves its current network, tries the new one and keeps it
 // (saved) if it works, otherwise goes back. The page may lose contact meanwhile when it reaches
 // the device through the network being left, so every poll failure is expected and tolerated.
+// The hotspot password is an ordinary setting (/api/config) that applies when saved: an open
+// hotspot restarts with it.
 
 import { getJson, post } from '../api.js';
 import { badge, confirmDialog, esc, icon, kv, meter, setHtml, toast } from '../dom.js';
 import { duration } from '../format.js';
+import { refreshConfig } from '../live.js';
+import { state } from '../store.js';
 
 const POLL_MS = 3000;
 const POLL_BUSY_MS = 1000;
@@ -107,7 +111,7 @@ async function join(ssid, pass) {
   if (cur?.up && !viaHotspot()) {
     const ok = await confirmDialog(
       `The device leaves “${cur.ssid}” while it tries “${ssid}”, so this page loses contact for a moment. ` +
-        `If it connects, it uses “${ssid}” from now on: find it there at http://${wifi.ap.ssid}.local/. ` +
+        `If it connects, it uses “${ssid}” from now on: find it there at http://${wifi.host}.local/. ` +
         `If not, it returns to “${cur.ssid}” within about ${wifi.join.timeout_s + 5} s.`,
       'Connect'
     );
@@ -139,7 +143,7 @@ function renderConnection() {
         ['IP address', s.ip],
         ['Signal', `${strength(s.rssi)} (${s.rssi} dBm)`],
         ['Channel', s.ch],
-        ['Address', `http://${wifi.ap.ssid}.local/`],
+        ['Address', `http://${wifi.host}.local/`],
       ]
     : [s.ssid ? ['Down for', duration(s.down_s)] : null];
   const note = s.up
@@ -160,20 +164,91 @@ function renderHotspot() {
         a.close_in_s > 0 ? ['Closes in', duration(a.close_in_s)] : null,
       ]
     : [];
-  const how = a.forced
+  let how = a.forced
     ? 'Stays on until you turn it off here or the device restarts.'
     : `Opens by itself when no network is set or Wi-Fi has been down for ${span(a.fallback_s)}; closes ${span(
         a.close_delay_s
       )} after the device connects.`;
+  const s = wifi.sta;
+  if (a.on && !s.up && s.ssid)
+    how += ` Meanwhile it tries “${s.ssid}” again every ${span(a.retry_s)}${a.clients ? ' (less often while a device is connected to the hotspot)' : ''}.`;
   const btn = a.forced
     ? `<button class="btn" type="button" data-ap="0">${icon('wifi')}Turn off hotspot</button>`
     : `<button class="btn" type="button" data-ap="1">${icon('wifi')}${a.on ? 'Keep hotspot on' : 'Turn on hotspot'}</button>`;
   setHtml(
     'nw-ap',
-    `<div class="row"><p class="big">${esc(a.ssid)}</p>${state}</div>${kv(rows)}<p class="note">${esc(how)} Join it with the setup password, then open http://${esc(
+    `<div class="row"><p class="big">${esc(a.ssid)}</p>${state}</div>${kv(rows)}<p class="note">${esc(how)} Join it with the hotspot password, then open http://${esc(
       a.ip || '192.168.4.1'
     )}/.</p><div class="actions">${btn}</div>`
   );
+}
+
+// ---------------- hotspot password ----------------
+
+const apKey = (key) => state.config?.keys?.find((k) => k.key === key);
+
+// From /api/config; rebuilt only when the saved value changes, not under the user's typing.
+function renderApCfg() {
+  const box = document.getElementById('nw-apcfg');
+  if (!box) return;
+  const pass = apKey('ap_pass');
+  const sig = JSON.stringify([pass?.set, wifi?.ap.ssid]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = !pass
+    ? ''
+    : `<form id="nw-apform" novalidate>
+  <h3>Hotspot settings</h3>
+  <p class="note">Name: AQI-&lt;location tag&gt;-&lt;last 6 digits of the MAC address&gt;${
+    wifi ? `, now “${esc(wifi.ap.ssid)}”` : ''
+  }. It tells the nodes apart when several are in setup mode; set the location tag on the <a href="#settings">Settings</a> page.</p>
+  <div class="field"><label for="nw-appass">Password</label><div class="inp"><input type="password" id="nw-appass" maxlength="63" autocomplete="new-password" aria-describedby="nw-appass-h nw-appass-m" placeholder="${
+    pass.set ? 'Saved (hidden). Type to replace' : 'Not set'
+  }"><button class="btn sm" type="button" id="nw-apshow" aria-pressed="false">Show</button></div><div class="hint" id="nw-appass-h">8 to 63 characters. Factory setting: aqi-setup</div><div class="msg err" id="nw-appass-m"></div></div>
+  <div class="actions"><button class="btn primary" type="submit">${icon('save')}Save</button><span class="note">Applies at once</span></div>
+</form>`;
+}
+
+async function saveAp(e) {
+  e.preventDefault();
+  const passEl = e.target.querySelector('#nw-appass');
+  const msg = (text) => {
+    document.getElementById('nw-appass-m').textContent = text;
+    if (text) passEl.setAttribute('aria-invalid', 'true');
+    else passEl.removeAttribute('aria-invalid');
+  };
+  msg('');
+  if (!passEl.value) {
+    toast('Nothing to save');
+    return;
+  }
+  if (passEl.value.length < 8 || passEl.value.length > 63) {
+    msg('Use 8 to 63 characters');
+    passEl.focus();
+    return;
+  }
+  const restart = wifi?.ap.on;
+  if (
+    restart &&
+    !(await confirmDialog(
+      `The hotspot “${wifi.ap.ssid}” restarts with the new password: devices on it are disconnected and have to join again with the new password${
+        viaHotspot() ? ', this one included' : ''
+      }.`,
+      'Change password'
+    ))
+  )
+    return;
+  try {
+    await post('/api/config', { ap_pass: passEl.value });
+    await refreshConfig();
+    document.getElementById('nw-apcfg').dataset.sig = '';
+    renderApCfg();
+    toast(restart ? 'Saved. The hotspot restarts with the new password' : 'Saved');
+  } catch (err) {
+    const errors = err.body?.errors || {};
+    if (errors.ap_pass) msg('Use 8 to 63 characters');
+    toast(`Not saved: ${errors.ap_pass ? 'fix the marked field' : err.message}`);
+  }
 }
 
 function netRow(n) {
@@ -262,7 +337,7 @@ function renderJoin() {
     const where = viaHotspot()
       ? ` The hotspot closes in ${duration(wifi.ap.close_in_s || wifi.ap.close_delay_s)}: join “${esc(j.ssid)}” on this device and open <a href="http://${esc(
           s.ip
-        )}/">http://${esc(s.ip)}/</a> or http://${esc(wifi.ap.ssid)}.local/.`
+        )}/">http://${esc(s.ip)}/</a> or http://${esc(wifi.host)}.local/.`
       : '';
     html = `<div class="banner ok">${icon('ok')}<p><b>Connected to “${esc(j.ssid)}”</b>${s.up ? ` at ${esc(s.ip)}` : ''}. Saved: the device uses this network from now on.${where}</p>${DISMISS}</div>`;
   } else if (j.state === 'failed') {
@@ -276,7 +351,7 @@ function renderJoin() {
   if (lost && follow && j.state === 'trying')
     html += `<p class="note">Lost contact with the device: expected if this page reaches it through the network it is leaving. If it connects to “${esc(
       j.ssid
-    )}”, open http://${esc(wifi.ap.ssid)}.local/ on that network; if not, this page picks up again once it is back.</p>`;
+    )}”, open http://${esc(wifi.host)}.local/ on that network; if not, this page picks up again once it is back.</p>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 
@@ -290,6 +365,7 @@ function render() {
   }
   renderConnection();
   renderHotspot();
+  renderApCfg();
   renderList();
   renderJoin();
 }
@@ -357,7 +433,7 @@ export default {
 <div id="nw-join" role="status" aria-live="polite"></div>
 <div class="grid">
   <section class="card"><h2>Wi-Fi connection</h2><div id="nw-sta"><p class="note">Loading…</p></div></section>
-  <section class="card"><h2>Setup hotspot</h2><div id="nw-ap"></div></section>
+  <section class="card"><h2>Setup hotspot</h2><div id="nw-ap"></div><div id="nw-apcfg" class="apcfg"></div></section>
 </div>
 <section class="card" style="margin-top:14px">
   <h2>Networks in range</h2>
@@ -367,6 +443,17 @@ export default {
   <p class="note" style="margin-top:10px">The device has 2.4 GHz Wi-Fi only; 5 GHz networks don’t show up. Networks with the same name are listed once, by the strongest signal.</p>
 </section>`;
     el.querySelector('#nw-scan').addEventListener('click', scan);
+    const apcfg = el.querySelector('#nw-apcfg');
+    apcfg.addEventListener('submit', saveAp);
+    apcfg.addEventListener('click', (e) => {
+      const b = e.target.closest('#nw-apshow');
+      if (!b) return;
+      const inp = document.getElementById('nw-appass');
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.textContent = show ? 'Hide' : 'Show';
+      b.setAttribute('aria-pressed', String(show));
+    });
     el.querySelector('#nw-ap').addEventListener('click', (e) => {
       const b = e.target.closest('[data-ap]');
       if (b) setHotspot(b.dataset.ap === '1');
@@ -382,6 +469,7 @@ export default {
     });
     selected = null;
     follow = false;
+    refreshConfig().then(() => root && wifi && renderApCfg());
     poll().then(() => {
       // First visit: list the networks straight away.
       if (root && wifi && wifi.scan.state === 'idle') scan();

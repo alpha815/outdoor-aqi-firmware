@@ -2,10 +2,14 @@
 // Wi-Fi station with reconnect, a setup hotspot, network scan and a live "join" of a new network.
 //
 // - Connects as a station; the core's auto-reconnect plus an explicit reconnect every retryMs
-//   while down.
+//   while down. While the hotspot is up only the explicit attempts run (every retryMs, or
+//   apClientRetryMs while a device is connected to the hotspot): each attempt scans all
+//   channels, which the hotspot has to share.
 // - Setup hotspot (soft AP, AP+STA): opens when there are no credentials, when the station has
 //   been down for apFallbackMs, or when forced on. It closes once the station has been
 //   connected for apCloseDelayMs (so a setup page can still show the result), unless forced.
+//   setAp() changes its password / fallback time while running: an open hotspot restarts with
+//   the new password shortly after (so a reply sent through it still gets out).
 // - Scan: asynchronous. While the station is down its connect attempts block scanning, so they
 //   are paused until the scan ends.
 // - Join: tries new credentials while running. On success they replace the current ones; on
@@ -28,10 +32,11 @@ public:
     const char *pass; // copied
     const char *hostname;
     const char *apSsid;
-    const char *apPass; // >= 8 chars, or empty for an open AP
+    const char *apPass; // >= 8 chars, or empty for an open AP (copied)
     uint32_t apFallbackMs;
     uint32_t apCloseDelayMs;
-    uint32_t retryMs;
+    uint32_t retryMs;         // reconnect attempt interval while down
+    uint32_t apClientRetryMs; // ...while the hotspot has a device connected
     uint16_t httpPort; // 0: don't advertise a web server
   };
 
@@ -77,6 +82,7 @@ public:
   bool apActive() const { return _apActive; }
   bool apForced() const { return _apForced; }
   void setApForced(bool on);
+  bool setAp(const char *pass, uint32_t fallbackMs); // pass copied; true: the open hotspot restarts
   uint32_t apCloseInMs() const; // hotspot closes in this long (0: not scheduled)
   bool mdnsActive() const { return _mdns; }
   int8_t rssi() const { return connected() ? (int8_t)WiFi.RSSI() : 0; }
@@ -112,7 +118,10 @@ private:
   Config _cfg = {};
   char _ssid[kSsidMax + 1] = {};
   char _pass[kPassMax + 1] = {};
+  char _apPass[kPassMax + 1] = {};
   bool _apActive = false;
+  bool _apRestart = false; // hotspot restart pending (new password)
+  uint32_t _apRestartAtMs = 0;
   bool _apForced = false;
   bool _mdns = false;
   bool _wasConnected = false;

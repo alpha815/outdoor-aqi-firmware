@@ -7,8 +7,6 @@
 .vscode/extensions.json
 .vscode/launch.json
 .vscode/ipch
-docs/mockup
-docs/SPEC.md
 compile_commands.json
 include/Secrets.h
 
@@ -16,5 +14,6 @@ include/Secrets.h
 web/node_modules
 web/dist
 
-# local docs
-docs/PLATFORM.md
+# local docs (SPEC, PLATFORM, mockups): only the README images are published
+docs/*
+!docs/images/

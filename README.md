@@ -5,8 +5,6 @@ sensor and a Sensirion SHT4x humidity/temperature sensor. It measures once a min
 InfluxDB 2.x on the local network, caches on flash while the database can't be reached, and has a
 small built-in web interface (live readings, Wi-Fi setup, settings, logs, firmware update).
 
-It is part of bigger project for WIP helia-display.
-
 Built with PlatformIO (pioarduino platform, Arduino-ESP32 3.x / ESP-IDF 5.5).
 
 ## Hardware
@@ -38,7 +36,9 @@ Pins are in `include/Board.h`. Put the SHT4x in a radiation shield, away from th
 ## First setup
 
 - With no Wi-Fi configured, or after Wi-Fi has been down for 2 minutes, the device opens a setup
-  hotspot named `aqi-xxxxxx` (last 6 hex digits of the MAC), password `aqi-setup`.
+  hotspot named `AQI-<location>-XXXXXX` (location tag, then the last 6 hex digits of the MAC), for
+  example `AQI-outdoor-4C7D38`; password `aqi-setup`. Change the password on the **Network** page;
+  it applies at once (an open hotspot restarts with it).
   Join it and open http://192.168.4.1/.
 - On the **Network** page, scan and pick the network. The device tries it straight away and saves
   it only if it connects; otherwise it returns to the previous one.
@@ -65,6 +65,8 @@ The clock comes from NTP (re-synced hourly). Without internet, the web page offe
 time when it opens; the device takes it only if its clock isn't set or is more than 30 s off.
 
 ## Web interface
+
+![Web interface: overview page with the PM2.5 AQI and the latest readings](docs/images/dashboard.png)
 
 The page is built from `web/` and embedded in the firmware as `src/app/AppWebPage.cpp` (generated,
 committed so the firmware builds without Node).

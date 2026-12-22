@@ -69,9 +69,11 @@
 #define APP_NTP_FALLBACK "time.cloudflare.com"
 #define APP_DEF_LOC "outdoor"              // InfluxDB `loc` tag
 #define APP_HOSTNAME_PREFIX "aqi-"       // + last 6 hex digits of the MAC
-#define APP_AP_PASS "aqi-setup"          // setup hotspot password (>= 8 chars)
+#define APP_AP_SSID_PREFIX "AQI-"        // setup hotspot: + <loc>-<last 6 hex digits of the MAC>
+#define APP_DEF_AP_PASS "aqi-setup"      // setup hotspot password (8 to 63 chars), a setting
 #define APP_AP_FALLBACK_S 120            // start the setup hotspot after Wi-Fi is down this long
 #define APP_WIFI_RETRY_S 30              // explicit reconnect attempt interval while down
+#define APP_WIFI_RETRY_AP_CLIENTS_S 180  // ...while a device is connected to the setup hotspot
 #define APP_AP_CLOSE_DELAY_S 60          // hotspot stays this long after the station connects
 #define APP_WIFI_JOIN_TIMEOUT_S 25       // web "join network": give up after this long
 #define APP_WIFI_SCAN_MAX 20             // networks kept from a scan (strongest per name)
@@ -144,6 +146,8 @@ typedef struct
   char ifx_token[128];
   char ntp_server[64];
   char loc[32];
+  // New fields go at the end only: a stored copy from older firmware is read as far as it goes.
+  char ap_pass[64];
 } net_cfg_t;
 
 // Defaults: APP_DEF_* and Secrets.h. Defined in AppConfig.cpp.

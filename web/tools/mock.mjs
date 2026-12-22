@@ -18,6 +18,7 @@ const KEYS = [
   ['ifx_token', 'str', 127, 'token', true],
   ['ntp_server', 'str', 63, 'pool.ntp.org'],
   ['loc', 'str', 31, 'outdoor'],
+  ['ap_pass', 'str', 63, 'aqi-setup', true],
   // numbers: [key, type, 0, default, false, min, max] (include/AppDefault.h limits)
   ['interval_s', 'int', 0, 60, false, 10, 3600],
   ['warmup_s', 'int', 0, 10, false, 0, 300],
@@ -34,7 +35,8 @@ const KEYS = [
 ];
 const DEFAULTS = Object.fromEntries(KEYS.map(([k, , , v]) => [k, v]));
 const LIVE = KEYS.filter(([, type]) => type !== 'str').map(([k]) => k); // applied when saved
-const netOnly = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !LIVE.includes(k))));
+const AP_LIVE = ['ap_pass']; // network settings that apply when saved (hotspot)
+const netOnly = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !LIVE.includes(k) && !AP_LIVE.includes(k))));
 const APP_SLOT = 1441792;
 const NETS = [
   { ssid: 'home-iot', rssi: -52, ch: 11, auth: 'wpa2', ok: true },
@@ -47,6 +49,12 @@ const NETS = [
 ];
 const MOCK_PASS = 'password123';
 const AP_FALLBACK_S = 120;
+const MAC6 = '4C7100';
+// Setup hotspot name, as the firmware builds it: AQI-<loc>-<MAC6>, loc cut to fit 32 characters.
+const apSsid = (loc) => {
+  const tag = loc.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+/, '').slice(0, 32 - 4 - 1 - 6).replace(/-+$/, '');
+  return tag ? `AQI-${tag}-${MAC6}` : `AQI-${MAC6}`;
+};
 const AP_CLOSE_DELAY_S = 60;
 const JOIN_TIMEOUT_S = 25;
 const RECORD_BYTES = 39;
@@ -366,6 +374,7 @@ export function createMock(scenario = 'ok') {
     const j = wifi.join;
     const closeIn = wifi.apOn && !wifi.apForced && wifi.up ? Math.max(1, AP_CLOSE_DELAY_S - Math.floor((now - wifi.upAt) / 1000)) : 0;
     return {
+      host: 'aqi-4c7100',
       sta: {
         ssid: active.wifi_ssid,
         up: wifi.up,
@@ -377,12 +386,13 @@ export function createMock(scenario = 'ok') {
       ap: {
         on: wifi.apOn,
         forced: wifi.apForced,
-        ssid: 'aqi-4c7100',
+        ssid: apSsid(active.loc),
         ip: wifi.apOn ? '192.168.4.1' : '',
         clients: wifi.apOn && scenario === 'setup' ? 1 : 0,
         close_in_s: closeIn,
         fallback_s: AP_FALLBACK_S,
         close_delay_s: AP_CLOSE_DELAY_S,
+        retry_s: wifi.apOn && scenario === 'setup' ? 180 : 30,
       },
       join: {
         state: j.state,
@@ -529,7 +539,7 @@ export function createMock(scenario = 'ok') {
       pm_min_sleep_s: 15,
       keys: KEYS.map(([key, type, max, , secret, min, hi]) => {
         if (type === 'str')
-          return secret ? { key, type, max, secret: true, set: edited[key] !== '', live: false } : { key, type, max, value: edited[key], live: false };
+          return secret ? { key, type, max, secret: true, set: edited[key] !== '', live: AP_LIVE.includes(key) } : { key, type, max, value: edited[key], live: false };
         return { key, type, value: edited[key], min, max: hi, live: true };
       }),
     };
@@ -537,6 +547,7 @@ export function createMock(scenario = 'ok') {
 
   // Rules between settings, as config_check() in the firmware: [key, message] or null.
   function checkRules(c) {
+    if (c.ap_pass.length < 8 || c.ap_pass.length > 63) return ['ap_pass', 'must have 8 to 63 characters'];
     if (c.rh_skip_off > c.rh_skip_on) return ['rh_skip_off', `must not be above rh_skip_on (${c.rh_skip_on} %)`];
     const lead = c.warmup_s + c.sample_max_s + 1;
     if (lead >= c.interval_s) {
@@ -550,6 +561,9 @@ export function createMock(scenario = 'ok') {
   function saveApp() {
     const app = Object.fromEntries(LIVE.map((k) => [k, edited[k]]));
     if (LIVE.some((k) => app[k] !== active[k])) sim.newCfg = app;
+    // Hotspot password: at once; an open hotspot restarts with it.
+    if (edited.ap_pass !== active.ap_pass && wifi.apOn) log('I', 'net', 'hotspot settings applied, hotspot restarts with the new password');
+    for (const k of AP_LIVE) active[k] = edited[k];
   }
 
   // Same rules and messages as the firmware.

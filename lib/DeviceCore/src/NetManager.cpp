@@ -5,6 +5,7 @@
 static constexpr uint32_t kScanStartMs = 3000;  // radio must accept the scan within this
 static constexpr uint32_t kBeginRetryMs = 500;  // station start refused (busy): retry this often
 static constexpr uint8_t kJoinFailCount = 2;    // same failure this many times ends a join early
+static constexpr uint32_t kApRestartDelayMs = 1500; // new hotspot password: restart after this
 
 static bool is_auth_reason(uint8_t r)
 {
@@ -18,12 +19,13 @@ static bool is_security_reason(uint8_t r)
 }
 
 // Stops any connect attempt and starts one with these credentials. false: the radio refused.
-static bool sta_begin(const char *ssid, const char *pass)
+// autoReconnect: let the core retry by itself after a failure (every ~2 s).
+static bool sta_begin(const char *ssid, const char *pass, bool autoReconnect)
 {
   WiFi.setAutoReconnect(false);
   WiFi.disconnect(false, false);
   const bool ok = WiFi.begin(ssid, pass) != WL_CONNECT_FAILED;
-  WiFi.setAutoReconnect(true);
+  WiFi.setAutoReconnect(autoReconnect);
   return ok;
 }
 
@@ -32,6 +34,7 @@ void NetManager::begin(const Config &cfg)
   _cfg = cfg;
   strlcpy(_ssid, cfg.ssid ? cfg.ssid : "", sizeof(_ssid));
   strlcpy(_pass, cfg.pass ? cfg.pass : "", sizeof(_pass));
+  strlcpy(_apPass, cfg.apPass ? cfg.apPass : "", sizeof(_apPass));
   _downSinceMs = millis();
   _lastRetryMs = millis();
 
@@ -70,6 +73,16 @@ void NetManager::run()
   runJoin(now, up);
   const bool busy = _scan == Scan::Starting || _scan == Scan::Running || _join == Join::Trying;
 
+  if (_apRestart && !busy && (int32_t)(now - _apRestartAtMs) >= 0)
+  {
+    _apRestart = false;
+    if (_apActive)
+    {
+      stopAp();
+      startAp();
+    }
+  }
+
   if (up)
   {
     if (_apActive && !_apForced && !busy && now - _upSinceMs >= _cfg.apCloseDelayMs)
@@ -80,7 +93,11 @@ void NetManager::run()
   if (!_ssid[0] || busy)
     return; // hotspot only, or the station is in use
 
-  if (now - _lastRetryMs >= _cfg.retryMs)
+  // With the hotspot up the core does not retry by itself: each attempt scans all channels, and
+  // the hotspot shares the radio, so a constant retry loop makes it hard to find and join.
+  // Fewer attempts still while a device is connected to it (someone may be setting it up).
+  const uint32_t retryMs = _apActive && WiFi.softAPgetStationNum() > 0 ? _cfg.apClientRetryMs : _cfg.retryMs;
+  if (now - _lastRetryMs >= retryMs)
   {
     _lastRetryMs = now;
     connectSaved();
@@ -101,6 +118,20 @@ void NetManager::setApForced(bool on)
   const bool busy = _scan == Scan::Starting || _scan == Scan::Running || _join == Join::Trying;
   if (!on && wasForced && _apActive && connected() && !busy)
     stopAp();
+}
+
+bool NetManager::setAp(const char *pass, uint32_t fallbackMs)
+{
+  _cfg.apFallbackMs = fallbackMs;
+  pass = pass ? pass : "";
+  if (strcmp(pass, _apPass) == 0)
+    return false;
+  strlcpy(_apPass, pass, sizeof(_apPass));
+  if (!_apActive)
+    return false; // used the next time it opens
+  _apRestart = true;
+  _apRestartAtMs = millis() + kApRestartDelayMs;
+  return true;
 }
 
 uint32_t NetManager::apCloseInMs() const
@@ -203,7 +234,7 @@ bool NetManager::join(const char *ssid, const char *pass, uint32_t timeoutMs)
   _notFound = 0;
   _secFails = 0;
   _staPaused = false;
-  _joinBegun = sta_begin(_joinSsid, _joinPass); // refused (radio busy): runJoin() retries
+  _joinBegun = sta_begin(_joinSsid, _joinPass, true); // refused (radio busy): runJoin() retries
   _lastRetryMs = _joinStartMs;
   return true;
 }
@@ -237,7 +268,7 @@ void NetManager::runJoin(uint32_t now, bool up)
   else if (!_joinBegun && now - _lastRetryMs >= kBeginRetryMs)
   {
     _lastRetryMs = now;
-    _joinBegun = sta_begin(_joinSsid, _joinPass);
+    _joinBegun = sta_begin(_joinSsid, _joinPass, true);
   }
 }
 
@@ -303,15 +334,17 @@ void NetManager::connectSaved()
       startAp();
     return;
   }
-  if (!sta_begin(_ssid, _pass))
+  if (!sta_begin(_ssid, _pass, !_apActive))
     _lastRetryMs = millis() - _cfg.retryMs + kBeginRetryMs; // radio busy: try again shortly
 }
 
 void NetManager::startAp()
 {
   WiFi.mode(WIFI_AP_STA);
-  const char *pass = (_cfg.apPass && strlen(_cfg.apPass) >= 8) ? _cfg.apPass : nullptr;
+  const char *pass = strlen(_apPass) >= 8 ? _apPass : nullptr;
   _apActive = WiFi.softAP(_cfg.apSsid, pass);
+  if (_apActive)
+    WiFi.setAutoReconnect(false); // run() paces the station attempts now
 }
 
 void NetManager::stopAp()
@@ -319,4 +352,5 @@ void NetManager::stopAp()
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   _apActive = false;
+  WiFi.setAutoReconnect(true);
 }

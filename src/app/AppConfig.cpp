@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include <Preferences.h>
+#include <stddef.h>
 #include <esp_mac.h>
 
 #include "AppConfig.h"
@@ -30,6 +31,7 @@ const net_cfg_t NET_CFG_DEFAULT = {
     .ifx_token = SECRET_INFLUX_TOKEN,
     .ntp_server = APP_DEF_NTP_SERVER,
     .loc = APP_DEF_LOC,
+    .ap_pass = APP_DEF_AP_PASS,
 };
 
 typedef enum
@@ -52,11 +54,12 @@ typedef struct
 } cfg_key_t;
 
 // Active settings. The network part is loaded at boot and stays (other tasks read it; Wi-Fi
-// credentials excepted, see config_store_wifi). The measurement part (app_cfg_t) is replaced
+// credentials and the hotspot password excepted, see config_store_wifi and config_save). The measurement part (app_cfg_t) is replaced
 // by config_save(); only the app loop and web handlers holding the app lock read it.
 static app_cfg_t s_app;
 static net_cfg_t s_net;
 static uint32_t s_app_gen; // bumped whenever s_app changes
+static uint32_t s_net_gen; // bumped whenever the hotspot password changes
 // Edited settings: what set/save/defaults work on.
 static app_cfg_t s_app_edit;
 static net_cfg_t s_net_edit;
@@ -67,6 +70,8 @@ static char s_dev_id[13];
 static uint32_t s_boots;
 
 #define NET_KEY(n, f, secret) {n, K_STR, s_net_edit.f, sizeof(s_net_edit.f), secret, false, 0, 0}
+// Hotspot password: a network setting that applies when saved (config_net_generation()).
+#define NET_KEY_LIVE(n, f, secret) {n, K_STR, s_net_edit.f, sizeof(s_net_edit.f), secret, true, 0, 0}
 #define APP_KEY(n, t, f, lo, hi) {n, t, &s_app_edit.f, sizeof(s_app_edit.f), false, true, (double)(lo), (double)(hi)}
 
 static const cfg_key_t KEYS[] = {
@@ -78,6 +83,7 @@ static const cfg_key_t KEYS[] = {
     NET_KEY("ifx_token", ifx_token, true),
     NET_KEY("ntp_server", ntp_server, false),
     NET_KEY("loc", loc, false),
+    NET_KEY_LIVE("ap_pass", ap_pass, true),
     APP_KEY("interval_s", K_U32, interval_s, APP_MIN_INTERVAL_S, APP_MAX_INTERVAL_S),
     APP_KEY("warmup_s", K_U32, warmup_s, APP_MIN_WARMUP_S, APP_MAX_WARMUP_S),
     APP_KEY("frames", K_U8, frames, APP_MIN_FRAMES, APP_MAX_FRAMES),
@@ -225,6 +231,13 @@ static void from_v1(const app_cfg_v1_t *o, app_cfg_t *c)
   c->heater_settle_s = o->heater_settle_s;
 }
 
+static void read_net(Preferences *prefs, size_t len)
+{
+  prefs->getBytes("net", &s_net_edit, len);
+  if (len < sizeof(s_net_edit))
+    LOGI("cfg", "network settings from older firmware, new ones at their defaults");
+}
+
 cfg_err_t config_init(void)
 {
   cfg_err_t ret = CFG_OK;
@@ -246,11 +259,14 @@ cfg_err_t config_init(void)
 
   const uint16_t ver = prefs.getUShort("ver", 0);
   const size_t app_len = prefs.getBytesLength("app");
-  const bool net_ok = prefs.getBytesLength("net") == sizeof(s_net_edit);
+  // The network part only grows at its end: a shorter stored copy is an older layout, read as far
+  // as it goes (the newer fields keep their defaults).
+  const size_t net_len = prefs.getBytesLength("net");
+  const bool net_ok = net_len >= offsetof(net_cfg_t, ap_pass) && net_len <= sizeof(s_net_edit);
   if (ver == APP_CFG_VERSION && app_len == sizeof(s_app_edit) && net_ok)
   {
     prefs.getBytes("app", &s_app_edit, sizeof(s_app_edit));
-    prefs.getBytes("net", &s_net_edit, sizeof(s_net_edit));
+    read_net(&prefs, net_len);
     terminate_strings();
     LOGI("cfg", "loaded from NVS (boot %lu)", (unsigned long)s_boots);
   }
@@ -259,7 +275,7 @@ cfg_err_t config_init(void)
     app_cfg_v1_t old;
     prefs.getBytes("app", &old, sizeof(old));
     from_v1(&old, &s_app_edit);
-    prefs.getBytes("net", &s_net_edit, sizeof(s_net_edit));
+    read_net(&prefs, net_len);
     terminate_strings();
     LOGI("cfg", "loaded from NVS, converted from version 1 (boot %lu)", (unsigned long)s_boots);
   }
@@ -328,6 +344,11 @@ uint32_t config_app_generation(void)
   return s_app_gen;
 }
 
+uint32_t config_net_generation(void)
+{
+  return s_net_gen;
+}
+
 cfg_err_t config_set(const char *key, const char *value)
 {
   const cfg_key_t *k = find_key(key);
@@ -383,6 +404,13 @@ cfg_err_t config_check(const char **key, char *msg, size_t cap)
     }
     return CFG_ERR_RANGE;
   }
+  const size_t ap = strlen(s_net_edit.ap_pass);
+  if (ap < 8 || ap > 63)
+  {
+    *key = "ap_pass";
+    snprintf(msg, cap, "must have 8 to 63 characters");
+    return CFG_ERR_RANGE;
+  }
   return CFG_OK;
 }
 
@@ -413,6 +441,12 @@ cfg_err_t config_save(void)
   {
     memcpy(&s_app, &s_app_edit, sizeof(s_app));
     s_app_gen++;
+  }
+  // So does the hotspot password (the other network settings wait for a restart).
+  if (strcmp(s_net.ap_pass, s_net_edit.ap_pass) != 0)
+  {
+    memcpy(s_net.ap_pass, s_net_edit.ap_pass, sizeof(s_net.ap_pass));
+    s_net_gen++;
   }
   return CFG_OK;
 }

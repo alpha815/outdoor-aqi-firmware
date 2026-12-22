@@ -1,6 +1,7 @@
 // Settings: form generated from /api/config. Only changed fields are sent. The device checks them
 // (ranges and rules between fields); measurement settings apply when saved, InfluxDB and time
-// after a restart. Wi-Fi is set on the Network page (tried live there), so its keys are left out.
+// after a restart. Wi-Fi (tried live there) and the setup hotspot are set on the Network page,
+// so their keys are left out.
 
 import { post } from '../api.js';
 import { esc, icon, setHtml, toast } from '../dom.js';
@@ -9,7 +10,7 @@ import { state } from '../store.js';
 import { action } from './common.js';
 
 // key: [label, unit, hint]
-const HIDDEN = new Set(['wifi_ssid', 'wifi_pass']);
+const HIDDEN = new Set(['wifi_ssid', 'wifi_pass', 'ap_pass']);
 const GROUPS = [
   [
     'InfluxDB and time',
@@ -18,7 +19,7 @@ const GROUPS = [
       ifx_org: ['Organisation', '', 'Name or ID'],
       ifx_bucket: ['Bucket'],
       ifx_token: ['API token', '', 'Needs write access to the bucket'],
-      loc: ['Location tag', '', 'Stored as the loc tag on every point'],
+      loc: ['Location tag', '', 'Stored as the loc tag on every point. Also names the setup hotspot: AQI-<tag>-<MAC>'],
       ntp_server: ['NTP server', '', 'Used together with a public fallback server'],
     },
   ],
@@ -284,7 +285,7 @@ export default {
   mount(root) {
     root.innerHTML = `
 <div id="cf-banner"></div>
-<p class="note" style="margin:0 0 12px">Wi-Fi is set on the <a href="#network">Network</a> page. The API token can't be read back; leave it empty to keep the saved one.</p>
+<p class="note" style="margin:0 0 12px">Wi-Fi and the setup hotspot are set on the <a href="#network">Network</a> page. The API token can't be read back; leave it empty to keep the saved one.</p>
 <form class="cfg" id="cf" novalidate></form>
 <div class="cfg-bar">
   <div class="actions">

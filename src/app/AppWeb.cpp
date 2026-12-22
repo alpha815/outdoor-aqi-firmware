@@ -243,6 +243,7 @@ static bool build_wifi(JsonWriter *j)
   const net_scan_state_t scan = net_scan_state(&scan_age);
 
   j->beginObject();
+  j->str("host", net_hostname());
   j->beginObject("sta")
       .str("ssid", n.ssid)
       .boolean("up", n.up)
@@ -254,12 +255,13 @@ static bool build_wifi(JsonWriter *j)
   j->beginObject("ap")
       .boolean("on", n.ap)
       .boolean("forced", n.ap_forced)
-      .str("ssid", net_hostname())
+      .str("ssid", net_ap_ssid())
       .str("ip", n.ap_ip)
       .integer("clients", n.ap_clients)
       .integer("close_in_s", (n.ap_close_ms + 999) / 1000)
       .integer("fallback_s", APP_AP_FALLBACK_S)
       .integer("close_delay_s", APP_AP_CLOSE_DELAY_S)
+      .integer("retry_s", n.ap_clients ? APP_WIFI_RETRY_AP_CLIENTS_S : APP_WIFI_RETRY_S)
       .endObject();
   j->beginObject("join")
       .str("state", JOIN_STATE[jn.state])

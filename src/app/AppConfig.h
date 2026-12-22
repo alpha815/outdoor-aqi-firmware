@@ -4,7 +4,8 @@
 // - measurement settings (config_app()) take effect at once; config_app_generation() changes,
 //   so the loop can hand them to the measurement cycle;
 // - network settings (config_net(): InfluxDB, NTP, location) take effect after a restart (the
-//   uplink task reads them). Wi-Fi credentials change through config_store_wifi() instead.
+//   uplink task reads them), except the hotspot password (ap_pass): it takes effect at once and
+//   config_net_generation() changes. Wi-Fi credentials change through config_store_wifi() instead.
 // Not thread-safe: call from the app loop or with the app lock held (web handlers).
 
 #include <stdbool.h>
@@ -53,6 +54,7 @@ cfg_err_t config_save(void);           // check, store, apply the measurement pa
 void config_load_defaults(void);       // edited copy; config_save() to keep
 bool config_pending(void);             // saved network settings waiting for a restart
 uint32_t config_app_generation(void);  // changes whenever config_app() does
+uint32_t config_net_generation(void);  // changes whenever the hotspot password in config_net() does
 void config_snapshot(void); // remember the edited copy (one level)...
 void config_restore(void);  // ...and go back to it, e.g. when one of several changes is invalid
 void config_print(void);                                  // edited copy; secrets are not printed
