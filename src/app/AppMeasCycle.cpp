@@ -46,7 +46,9 @@ static uint32_t s_sample_start_ms;
 static bool s_rh_skipping;
 static heater_policy_t s_heater;
 static bool s_have_ambient;
-static rht_t s_ambient; // last trustworthy ambient reading
+static rht_t s_ambient; // last trustworthy ambient reading (corrected)
+static rht_t s_raw;     // last SHT4x reading as measured, before the offsets
+static bool s_have_raw;
 
 // output + stats
 static aqi_point_t s_point;
@@ -299,6 +301,14 @@ void cycle_init(const app_cfg_t *cfg)
   set_phase(PH_IDLE);
 }
 
+// Offsets from the settings; s_raw keeps the reading as measured, for the Sensors page.
+static void correct(rht_t *r)
+{
+  s_raw = *r;
+  s_have_raw = true;
+  rht_correct(r->t, r->rh, s_cfg.t_offset, s_cfg.rh_offset, &r->t, &r->rh);
+}
+
 void cycle_run(void)
 {
   uint32_t now = millis();
@@ -334,6 +344,7 @@ void cycle_run(void)
       break;
     if (err == SENS_OK)
     {
+      correct(&r);
       s_ambient = r;
       s_have_ambient = true;
       apply_pm_policy(&r, now);
@@ -366,6 +377,7 @@ void cycle_run(void)
       break;
     if (err == SENS_OK)
     {
+      correct(&r);
       s_cyc.rht_ok = true;
       s_cyc.t = r.t;
       s_cyc.rh = r.rh;
@@ -461,6 +473,9 @@ void cycle_status(cycle_status_t *out)
   out->rh_skip_cycles = s_rh_skip_cycles;
   out->pm_paused = s_rh_skipping;
   out->rh_high_ms = heater_policy_high_ms(&s_heater, now);
+  out->raw_ok = s_have_raw;
+  out->raw_t = s_raw.t;
+  out->raw_rh = s_raw.rh;
 }
 
 bool cycle_last_point(aqi_point_t *out)

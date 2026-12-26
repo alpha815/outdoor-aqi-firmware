@@ -14,6 +14,25 @@ float dew_point(float t, float rh)
   return b * g / (a - g);
 }
 
+// Saturation vapour pressure over water, hPa (Magnus, same constants as dew_point).
+static float sat_vp(float t)
+{
+  return 6.112f * expf(17.62f * t / (243.12f + t));
+}
+
+void rht_correct(float t, float rh, float t_off, float rh_off, float *t_out, float *rh_out)
+{
+  const float tc = t - t_off;
+  float r = t_off == 0.0f ? rh : rh * sat_vp(t) / sat_vp(tc);
+  r -= rh_off;
+  if (r < 0.0f)
+    r = 0.0f;
+  if (r > 100.0f)
+    r = 100.0f;
+  *t_out = tc;
+  *rh_out = r;
+}
+
 bool rh_skip_update(bool skipping, float rh, float on, float off)
 {
   if (skipping)

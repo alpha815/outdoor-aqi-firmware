@@ -42,6 +42,8 @@ typedef struct
   uint32_t rh_skip_cycles;
   bool pm_paused;      // humidity policy is skipping PM
   uint32_t rh_high_ms; // RH continuously >= heater_rh this long
+  bool raw_ok;         // a SHT4x reading has been taken since boot
+  float raw_t, raw_rh; // the last one as measured, before the offsets
 } cycle_status_t;
 
 void cycle_status(cycle_status_t *out);

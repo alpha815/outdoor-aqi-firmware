@@ -7,6 +7,11 @@
 // Dew point in °C (Magnus formula, a = 17.62, b = 243.12 °C).
 float dew_point(float t, float rh);
 
+// SHT4x correction. t_off: how much it reads too warm (subtracted); the humidity is recomputed
+// for the corrected temperature so the dew point stays the same. rh_off: how much the humidity
+// then still reads too high (subtracted). The result is kept within 0..100 %.
+void rht_correct(float t, float rh, float t_off, float rh_off, float *t_out, float *rh_out);
+
 // PM skip with hysteresis: start skipping at rh >= on, stop at rh <= off.
 // Returns the new skipping state.
 bool rh_skip_update(bool skipping, float rh, float on, float off);

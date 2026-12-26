@@ -149,7 +149,13 @@ static bool build_status(JsonWriter *j)
       .integer("serial", s.rht_serial)
       .integer("heater_pulses", s.heater_pulses)
       .integer("heater_cooldown_s", (s.heater_cooldown_ms + 999) / 1000)
-      .endObject();
+      .num("t_offset", config_app()->t_offset, 2)
+      .num("rh_offset", config_app()->rh_offset, 2);
+  if (c.raw_ok) // last reading as measured, before the offsets
+    j->num("raw_t", c.raw_t, 2).num("raw_rh", c.raw_rh, 2);
+  else
+    j->null("raw_t").null("raw_rh");
+  j->endObject();
   j->beginObject("pm")
       .boolean("on", s.pm_on)
       .num("on_s", s.pm_on_ms / 1000.0, 1)

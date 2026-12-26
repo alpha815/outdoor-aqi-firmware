@@ -34,6 +34,12 @@
 #define APP_DEF_HEATER_REPEAT_S (30 * 60)   // min time between pulses
 #define APP_DEF_HEATER_SETTLE_S 20          // after a pulse, reuse last ambient reading for this long
 
+// ---------------- Defaults: SHT4x correction ----------------
+// Applied to every reading before anything uses it (points, dew point, PM pause, heater).
+#define APP_DEF_T_OFFSET 0.0f  // how much the SHT4x reads too warm, °C: subtracted; RH is
+                               // recomputed for the corrected temperature (same dew point)
+#define APP_DEF_RH_OFFSET 0.0f // how much it then still reads too high, % RH: subtracted
+
 // ---------------- Setting limits ----------------
 // A new value outside these is refused; a stored one (older firmware) is clamped at boot.
 // Also: warmup_s + sample_max_s + APP_LEAD_MARGIN_MS must be shorter than interval_s, and
@@ -56,6 +62,10 @@
 #define APP_MAX_HEATER_REPEAT_S 86400
 #define APP_MIN_HEATER_SETTLE_S 0
 #define APP_MAX_HEATER_SETTLE_S 300
+#define APP_MIN_T_OFFSET -10.0f
+#define APP_MAX_T_OFFSET 10.0f
+#define APP_MIN_RH_OFFSET -20.0f
+#define APP_MAX_RH_OFFSET 20.0f
 
 // ---------------- Fixed tuning ----------------
 #define APP_LEAD_MARGIN_MS 1000       // cycle starts warmup + sample_max + this before its slot
@@ -82,7 +92,7 @@
 #define APP_CLOCK_DRIFT_MAX_S 30         // browser time is taken only when the clock is off by more
 
 // ---------------- Uplink / InfluxDB ----------------
-#define APP_FW_VERSION "0.1.0"
+#define APP_FW_VERSION "0.2.0"
 #define APP_INFLUX_TIMEOUT_MS 4000
 #define APP_HEALTH_EVERY_N 5          // health point every N air points
 #define APP_UNSYNCED_MAX 120          // points held in RAM until the clock is set (oldest dropped)
@@ -134,6 +144,10 @@ typedef struct
   uint32_t heater_high_for_s;
   uint32_t heater_repeat_s;
   uint32_t heater_settle_s;
+  // New fields go at the end only: a stored copy from older firmware is read as far as it goes.
+  // SHT4x correction
+  float t_offset;
+  float rh_offset;
 } app_cfg_t;
 
 typedef struct

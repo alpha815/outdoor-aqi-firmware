@@ -20,6 +20,8 @@ const app_cfg_t APP_CFG_DEFAULT = {
     .heater_high_for_s = APP_DEF_HEATER_HIGH_FOR_S,
     .heater_repeat_s = APP_DEF_HEATER_REPEAT_S,
     .heater_settle_s = APP_DEF_HEATER_SETTLE_S,
+    .t_offset = APP_DEF_T_OFFSET,
+    .rh_offset = APP_DEF_RH_OFFSET,
 };
 
 const net_cfg_t NET_CFG_DEFAULT = {
@@ -96,6 +98,8 @@ static const cfg_key_t KEYS[] = {
     APP_KEY("heater_high_for_s", K_U32, heater_high_for_s, APP_MIN_HEATER_HIGH_FOR_S, APP_MAX_HEATER_HIGH_FOR_S),
     APP_KEY("heater_repeat_s", K_U32, heater_repeat_s, APP_MIN_HEATER_REPEAT_S, APP_MAX_HEATER_REPEAT_S),
     APP_KEY("heater_settle_s", K_U32, heater_settle_s, APP_MIN_HEATER_SETTLE_S, APP_MAX_HEATER_SETTLE_S),
+    APP_KEY("t_offset", K_F32, t_offset, APP_MIN_T_OFFSET, APP_MAX_T_OFFSET),
+    APP_KEY("rh_offset", K_F32, rh_offset, APP_MIN_RH_OFFSET, APP_MAX_RH_OFFSET),
 };
 static const size_t KEY_COUNT = sizeof(KEYS) / sizeof(KEYS[0]);
 
@@ -263,9 +267,13 @@ cfg_err_t config_init(void)
   // as it goes (the newer fields keep their defaults).
   const size_t net_len = prefs.getBytesLength("net");
   const bool net_ok = net_len >= offsetof(net_cfg_t, ap_pass) && net_len <= sizeof(s_net_edit);
-  if (ver == APP_CFG_VERSION && app_len == sizeof(s_app_edit) && net_ok)
+  // The measurement part also only grows at its end (from t_offset on).
+  const bool app_ok = app_len >= offsetof(app_cfg_t, t_offset) && app_len <= sizeof(s_app_edit);
+  if (ver == APP_CFG_VERSION && app_ok && net_ok)
   {
-    prefs.getBytes("app", &s_app_edit, sizeof(s_app_edit));
+    prefs.getBytes("app", &s_app_edit, app_len);
+    if (app_len < sizeof(s_app_edit))
+      LOGI("cfg", "measurement settings from older firmware, new ones at their defaults");
     read_net(&prefs, net_len);
     terminate_strings();
     LOGI("cfg", "loaded from NVS (boot %lu)", (unsigned long)s_boots);

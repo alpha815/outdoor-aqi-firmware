@@ -9,11 +9,12 @@ import firmware from './views/firmware.js';
 import logs from './views/logs.js';
 import network from './views/network.js';
 import overview from './views/overview.js';
+import sensors from './views/sensors.js';
 import settings from './views/settings.js';
 import system from './views/system.js';
 import uplink from './views/uplink.js';
 
-const VIEWS = [overview, network, uplink, system, logs, settings, firmware];
+const VIEWS = [overview, sensors, network, uplink, system, logs, settings, firmware];
 const CONN_TEXT = {
   connecting: 'Connecting…',
   live: 'Live',

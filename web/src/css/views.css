@@ -395,3 +395,44 @@ form.join .field:first-child {
 .apcfg .actions .note {
   margin: 0;
 }
+
+/* Sensors: card heading with a badge */
+.hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.hd h2 {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0;
+}
+
+/* Sensors: SHT4x offsets */
+.off form {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.off h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.off .actions {
+  align-items: center;
+}
+
+.off .note {
+  margin: 6px 0 0;
+}
+
+.off .actions .note {
+  margin: 0;
+}

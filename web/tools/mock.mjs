@@ -32,6 +32,8 @@ const KEYS = [
   ['heater_high_for_s', 'int', 0, 1800, false, 60, 86400],
   ['heater_repeat_s', 'int', 0, 1800, false, 60, 86400],
   ['heater_settle_s', 'int', 0, 20, false, 0, 300],
+  ['t_offset', 'float', 0, 0, false, -10, 10],
+  ['rh_offset', 'float', 0, 0, false, -20, 20],
 ];
 const DEFAULTS = Object.fromEntries(KEYS.map(([k, , , v]) => [k, v]));
 const LIVE = KEYS.filter(([, type]) => type !== 'str').map(([k]) => k); // applied when saved
@@ -50,6 +52,15 @@ const NETS = [
 const MOCK_PASS = 'password123';
 const AP_FALLBACK_S = 120;
 const MAC6 = '4C7100';
+// SHT4x: the simulated sensor reads this much warm (same dew point as the air), and the
+// correction applied with the offsets, as rht_correct() in the firmware.
+const SHT_WARM_C = 0.8;
+const satVp = (t) => 6.112 * Math.exp((17.62 * t) / (243.12 + t));
+const rhAt = (t, rh, t2) => (rh * satVp(t)) / satVp(t2);
+function rhtCorrect(t, rh, tOff, rhOff) {
+  const tc = t - tOff;
+  return [tc, Math.min(100, Math.max(0, (tOff === 0 ? rh : rhAt(t, rh, tc)) - rhOff))];
+}
 // Setup hotspot name, as the firmware builds it: AQI-<loc>-<MAC6>, loc cut to fit 32 characters.
 const apSsid = (loc) => {
   const tag = loc.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+/, '').slice(0, 32 - 4 - 1 - 6).replace(/-+$/, '');
@@ -171,8 +182,9 @@ export function createMock(scenario = 'ok') {
   function finish() {
     const c = sim.cyc;
     drift();
-    const t = env.t;
-    const rh = env.rh;
+    const rawT = env.t + SHT_WARM_C;
+    sim.raw = { t: rawT, rh: Math.min(100, rhAt(env.t, env.rh, rawT)) };
+    const [t, rh] = rhtCorrect(sim.raw.t, sim.raw.rh, active.t_offset, active.rh_offset);
     const a = 17.62;
     const b = 243.12;
     const g = Math.log(rh / 100) + (a * t) / (b + t);
@@ -484,7 +496,16 @@ export function createMock(scenario = 'ok') {
       bat: { v: 4.12, pct: 92 },
       cycle,
       sensors: {
-        rht: { present: true, serial: 324116582, heater_pulses: sim.heaterPulses, heater_cooldown_s: 0 },
+        rht: {
+          present: true,
+          serial: 324116582,
+          heater_pulses: sim.heaterPulses,
+          heater_cooldown_s: 0,
+          t_offset: active.t_offset,
+          rh_offset: active.rh_offset,
+          raw_t: sim.raw ? +sim.raw.t.toFixed(2) : null,
+          raw_rh: sim.raw ? +sim.raw.rh.toFixed(2) : null,
+        },
         pm: { on: !!sim.pmOnAt, on_s: sim.pmOnAt ? +((now - sim.pmOnAt) / 1000).toFixed(1) : 0, wakes: sim.wakes, frames: sim.frames, checksum_errors: 0, length_errors: 0 },
       },
       point: pointJson(),

@@ -12,6 +12,27 @@ void test_dew_point()
   TEST_ASSERT_TRUE(dew_point(5.0f, 0.0f) < -40.0f);                  // no NaN / -inf at 0 %
 }
 
+void test_rht_correct()
+{
+  float t, rh;
+  rht_correct(20.0f, 50.0f, 0.0f, 0.0f, &t, &rh); // no offsets: unchanged
+  TEST_ASSERT_EQUAL_FLOAT(20.0f, t);
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, rh);
+
+  rht_correct(22.0f, 50.0f, 2.0f, 0.0f, &t, &rh); // reads 2 °C warm: cooler air, higher RH
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 20.0f, t);
+  TEST_ASSERT_FLOAT_WITHIN(0.5f, 56.5f, rh);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, dew_point(22.0f, 50.0f), dew_point(t, rh)); // same dew point
+
+  rht_correct(20.0f, 50.0f, 0.0f, 3.0f, &t, &rh); // RH reads 3 % high
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 47.0f, rh);
+
+  rht_correct(20.0f, 99.0f, 1.0f, -2.0f, &t, &rh); // kept within 0..100 %
+  TEST_ASSERT_EQUAL_FLOAT(100.0f, rh);
+  rht_correct(20.0f, 2.0f, 0.0f, 5.0f, &t, &rh);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, rh);
+}
+
 void test_rh_skip_hysteresis()
 {
   bool s = false; // on 95, off 92
@@ -52,6 +73,7 @@ int main()
 {
   UNITY_BEGIN();
   RUN_TEST(test_dew_point);
+  RUN_TEST(test_rht_correct);
   RUN_TEST(test_rh_skip_hysteresis);
   RUN_TEST(test_heater_timing);
   RUN_TEST(test_heater_millis_wrap);

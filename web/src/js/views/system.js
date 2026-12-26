@@ -1,7 +1,8 @@
-// System: device, memory, storage, network, sensors, power; restart, factory reset and heater.
+// System: device, memory, storage, network, power; restart and factory reset. Sensors have their
+// own page.
 
 import { getJson } from '../api.js';
-import { badge, icon, kv, meter, setHtml } from '../dom.js';
+import { icon, kv, meter, setHtml } from '../dom.js';
 import { DASH, bytes, clock, duration, int } from '../format.js';
 import { sinceStatus, state } from '../store.js';
 import { action, clockDiff, setClockFromBrowser } from './common.js';
@@ -80,26 +81,6 @@ function render(st) {
         'The button sets it regardless; NTP replaces it at its next sync.'
     );
 
-    const r = s.sensors.rht;
-    const p = s.sensors.pm;
-    setHtml(
-      'sy-sens',
-      `<div class="row" style="margin-bottom:6px"><b>SHT4x humidity / temperature</b>${
-        r.present ? badge('ok', 'Detected') : badge('err', 'Not found')
-      }</div>${kv([
-        r.present ? ['Serial number', `0x${r.serial.toString(16).toUpperCase().padStart(8, '0')}`] : null,
-        ['Heater pulses', int(r.heater_pulses)],
-        r.heater_cooldown_s > 0 ? ['Heater available in', duration(r.heater_cooldown_s)] : null,
-      ])}
-<div class="row" style="margin:14px 0 6px"><b>PMS5003 particle sensor</b>${p.on ? badge('info', `Running ${duration(p.on_s + dt)}`) : badge('info', 'Sleeping')}</div>${kv([
-        ['Frames received', int(p.frames)],
-        ['Checksum errors', int(p.checksum_errors)],
-        ['Length errors', int(p.length_errors)],
-        ['Times woken', int(p.wakes)],
-      ])}`
-    );
-    document.getElementById('sy-heater').disabled = !r.present || r.heater_cooldown_s > 0;
-
     setHtml(
       'sy-pwr',
       kv([
@@ -141,17 +122,12 @@ export default {
     <div class="actions"><button class="btn" id="sy-clock" type="button">${icon('clock')}Set clock from this browser</button></div>
     <p class="note" style="margin-top:8px" id="sy-clock-note"></p>
   </section>
-  <section class="card"><h2>Sensors</h2><div id="sy-sens"></div>
-    <div class="actions"><button class="btn" id="sy-heater" type="button">${icon('flame')}Heater pulse</button></div>
-    <p class="note" style="margin-top:8px">Dries the humidity sensor (200 mW for 1 s). The device also does this by itself after long periods of high humidity.</p>
-  </section>
   <section class="card"><h2>Power</h2><div id="sy-pwr"></div></section>
 </div>
 <div class="actions">
   <button class="btn danger" id="sy-reboot" type="button">${icon('power')}Restart device</button>
   <button class="btn danger" id="sy-factory" type="button">${icon('trash')}Factory reset</button>
 </div>`;
-    root.querySelector('#sy-heater').addEventListener('click', () => action('/api/heater', 'Heater pulse requested'));
     root.querySelector('#sy-clock').addEventListener('click', setClockFromBrowser);
     root.querySelector('#sy-reboot').addEventListener('click', () =>
       action(

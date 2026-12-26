@@ -38,6 +38,13 @@ const GROUPS = [
     },
   ],
   [
+    'Temperature and humidity correction (SHT4x)',
+    {
+      t_offset: ['Temperature offset', '°C', 'How much the sensor reads too warm; subtracted, and the humidity follows (same dew point). Also on the Sensors page'],
+      rh_offset: ['Humidity offset', '%', 'How much the humidity still reads too high after that; subtracted'],
+    },
+  ],
+  [
     'Humidity and sensor heater',
     {
       rh_flag: ['Mark points as humid from', '%'],
